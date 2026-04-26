@@ -176,6 +176,7 @@ CLOUD
         if [[ ! -f "$oc_cfg/opencode.jsonc" ]]; then
             mkdir -p "$oc_cfg"
             cp "$_OC_DIR/opencode.jsonc" "$oc_cfg/opencode.jsonc"
+            echo "Copied default config to $oc_cfg/opencode.jsonc"
         fi
 
         local id="oc-$(od -An -tx1 -N4 /dev/urandom | tr -d ' \n')"
