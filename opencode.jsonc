@@ -1,0 +1,19 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "llama-cpp/default",
+  "provider": {
+    "llama-cpp": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "llama.cpp",
+      "options": {
+        // Host IP from inside QEMU user networking — adjust if llama.cpp runs elsewhere on LAN
+        "baseURL": "http://10.0.2.2:8080/v1"
+      },
+      "models": {
+        "default": {
+          "name": "QWEN3.6 35B A3B"
+        }
+      }
+    }
+  }
+}
