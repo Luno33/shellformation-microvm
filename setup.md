@@ -13,7 +13,7 @@ Ephemeral QEMU VM for [OpenCode](https://opencode.ai) CLI, connecting to llama.c
 ```bash
 # Build the base image (one-time, ~5 min)
 source opencode.sh
-opencode-vm-build
+opencode build
 
 # Add to your .bashrc / .zshrc
 echo 'source /path/to/opencode.sh' >> ~/.bashrc
@@ -23,13 +23,25 @@ echo 'source /path/to/opencode.sh' >> ~/.bashrc
 
 ```bash
 cd ~/Projects/my-app
-opencode              # mounts $PWD into VM, opens CLI, stops VM on exit
-opencode --help       # all args passed through
+opencode              # boots a VM, mounts $PWD, opens CLI, destroys VM on exit
+opencode --help       # show available commands
+```
+
+Multiple instances run concurrently — each `opencode` invocation gets its own isolated VM:
+
+```bash
+# Terminal 1                    # Terminal 2
+cd ~/Projects/app-a             cd ~/Projects/app-b
+opencode                        opencode        # independent VM
+
+opencode list                   # show all running VMs
+opencode stop                   # pick and stop an orphaned VM
+opencode stop --all             # stop everything
 ```
 
 ## Configure
 
-Edit the `_OC_*` variables at the top of `opencode.sh` for VM resources, SSH port, and shared folders.
+Edit the `_OC_*` variables at the top of `opencode.sh` for VM resources and shared folders.
 
 ### llama.cpp
 
@@ -50,5 +62,5 @@ To customize, edit `~/.opencode-config/opencode/opencode.jsonc`:
 ## Rebuild
 
 ```bash
-rm base.qcow2 && opencode-vm-build
+rm base.qcow2 && opencode build
 ```
