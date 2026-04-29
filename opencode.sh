@@ -236,6 +236,10 @@ JSONC
     oc_stop "$sf"
 }
 
+for _cmd in "$OC_QEMU" qemu-img ssh ssh-keygen python3 curl; do
+    command -v "$_cmd" &>/dev/null || { echo "Missing required tool: $_cmd" >&2; exit 1; }
+done
+
 case "${1:-}" in
     --help|-h)
         cat <<'EOF'
