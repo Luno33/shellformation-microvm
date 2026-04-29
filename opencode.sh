@@ -45,6 +45,9 @@ case "$OC_ARCH" in
         ;;
 esac
 
+# Reset terminal line discipline and disable mouse tracking left by TUI apps
+oc_reset_term() { stty sane 2>/dev/null; printf '\e[?1000l\e[?1003l\e[?1006l\e[?1049l' 2>/dev/null; }
+
 oc_ssh() {
     ssh -p "$oc_port" -i "$OC_DATA/vm_key" \
         -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
@@ -132,31 +135,12 @@ cmd_stop() {
             echo "Stopping $(basename "$f" .state)..."
             oc_stop "$f"
         done
-        exit 0
+        return
     fi
-
-    local -a ids=() files=()
-    for f in "$OC_INST"/*.state; do
-        [[ -f "$f" ]] || continue
-        IFS=$'\t' read -r pid _ dir < "$f"
-        kill -0 "$pid" 2>/dev/null || { rm -f "$f"; continue; }
-        ids+=("$(basename "$f" .state)  pid=$pid  $dir")
-        files+=("$f")
-    done
-
-    if (( ${#ids[@]} == 0 )); then
-        echo "No orphaned VMs."
-    else
-        echo "Running VMs:"
-        local i=1; for entry in "${ids[@]}"; do printf "  %d) %s\n" "$i" "$entry"; ((i++)); done
-        printf "Stop which? [1-%d, or q to cancel]: " "${#ids[@]}"
-        local choice; read -r choice
-        if [[ "$choice" =~ ^[0-9]+$ ]] && (( choice >= 1 && choice <= ${#ids[@]} )); then
-            oc_stop "${files[$((choice-1))]}"
-        else
-            echo "Cancelled."
-        fi
-    fi
+    [[ -n "${1:-}" ]] || { echo "Usage: opencode stop <instance-id|--all>" >&2; exit 1; }
+    local f="$OC_INST/${1}.state"
+    [[ -f "$f" ]] || { echo "Unknown instance: $1" >&2; exit 1; }
+    oc_stop "$f"
 }
 
 cmd_run() {
@@ -219,7 +203,7 @@ JSONC
     printf "%s\t%s\t%s\n" "$(cat "$pf")" "$oc_port" "$PWD" > "$sf"
     rm -f "$pf"
 
-    trap 'oc_stop "'"$sf"'"' EXIT
+    trap 'oc_reset_term; oc_stop "'"$sf"'"' EXIT
 
     printf "Starting VM [$id]"
     until oc_ssh -o ConnectTimeout=1 -o BatchMode=yes "$OC_USER@localhost" true 2>/dev/null; do
@@ -233,6 +217,7 @@ JSONC
     oc_ssh -t "$OC_USER@localhost" "cd '$guest'; exec \$HOME/.opencode/bin/opencode$(printf ' %q' "$@")"
 
     trap - EXIT
+    oc_reset_term
     oc_stop "$sf"
 }
 
@@ -248,7 +233,7 @@ Usage: opencode [command]
   (no args)     Boot a VM, mount $PWD, run OpenCode CLI, destroy on exit
   build         Build the base VM image (runs automatically on first use)
   list          List running VM instances
-  stop          Pick and stop an orphaned VM
+  stop <id>     Stop a running VM (use 'list' to find the id)
   stop --all    Stop all running VMs
   --help        Show this help
 
