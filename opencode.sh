@@ -244,5 +244,7 @@ EOF
     build)      cmd_build ;;
     list)       cmd_list ;;
     stop)       shift; cmd_stop "$@" ;;
-    *)          cmd_run "$@" ;;
+    "")         cmd_run ;;
+    -*)         cmd_run "$@" ;;
+    *)          echo "Unknown command: $1" >&2; echo "Run 'opencode --help' for usage." >&2; exit 1 ;;
 esac
