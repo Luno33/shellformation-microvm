@@ -1,6 +1,1 @@
-*.qcow2
-*.img
-*.pid
-vm_key
-vm_key.pub
-instances/
+
