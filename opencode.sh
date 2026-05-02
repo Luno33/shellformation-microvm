@@ -10,6 +10,9 @@ OC_CPUS="${OC_CPUS:-2}"
 OC_USER="dev"
 OC_DISK_SIZE="${OC_DISK_SIZE:-10G}"
 OC_INST="$OC_DATA/instances"
+OC_ENV=(
+    #"OPENCODE_ENABLE_EXA=true" # Enables Exa websearch, disabled for custom providers by default
+)
 OC_SHARES=(
     "$OC_DATA/opencode:/home/$OC_USER/.config/opencode:occonfig"
 )
@@ -107,15 +110,15 @@ CLOUD
     port=$(python3 -c "import socket; s=socket.socket(); s.bind(('',0)); print(s.getsockname()[1]); s.close()")
     python3 -m http.server "$port" --directory "$tmpdir" --bind 0.0.0.0 &>/dev/null &
     http_pid=$!
-    trap 'kill "$http_pid" 2>/dev/null; wait "$http_pid" 2>/dev/null; rm -rf "$tmpdir"' RETURN
+    trap 'kill "$http_pid" 2>/dev/null; wait "$http_pid" 2>/dev/null || true; rm -rf "$tmpdir"' RETURN
 
     echo "Provisioning VM (a few minutes)..."
     "$OC_QEMU" "${OC_QEMU_ARGS[@]}" -m "$OC_RAM" -smp "$OC_CPUS" \
         -drive "file=$OC_DATA/base.qcow2,format=qcow2,if=virtio" \
         -smbios "type=1,serial=ds=nocloud-net;s=http://10.0.2.2:${port}/" \
         -device virtio-net-pci,netdev=net0 -netdev user,id=net0 \
-        -nographic
-    echo "Done, base.qcow2 ready."
+        -nographic || true
+    echo "Done, $OC_DATA/base.qcow2 ready."
 }
 
 cmd_list() {
@@ -156,6 +159,14 @@ cmd_run() {
 {
   "$schema": "https://opencode.ai/config.json",
   "model": "llama-cpp/default",
+  "default_agent": "plan",
+  "share": "disabled",
+  "permission": {
+    "*": "ask",
+    "*.env": "deny",
+    "*.env.*": "deny",
+    "question": "allow"
+  },
   "provider": {
     "llama-cpp": {
       "npm": "@ai-sdk/openai-compatible",
@@ -176,6 +187,26 @@ JSONC
         echo "Installed default config to $oc_cfg/opencode.jsonc"
     fi
 
+    if [[ ! -f "$oc_cfg/tui.jsonc" ]]; then
+        mkdir -p "$oc_cfg"
+        cat > "$oc_cfg/tui.jsonc" <<'JSONC'
+{
+  "$schema": "https://opencode.ai/tui.json",
+  "theme": "opencode",
+  "keybinds": {
+    "leader": "ctrl+x"
+  },
+  "scroll_speed": 3,
+  "scroll_acceleration": {
+    "enabled": true
+  },
+  "diff_style": "auto",
+  "mouse": false
+}
+JSONC
+        echo "Installed default config to $oc_cfg/tui.jsonc"
+    fi
+
     local id="oc-$(od -An -tx1 -N4 /dev/urandom | tr -d ' \n')"
     local sf="$OC_INST/${id}.state"
     local guest="/home/$OC_USER${PWD#$HOME}"
@@ -189,7 +220,7 @@ JSONC
         IFS=':' read -r hp gp tag <<< "$share"
         [[ -d "$hp" ]] || mkdir -p "$hp"
         fs+=(-virtfs "local,path=$hp,mount_tag=$tag,security_model=mapped-xattr,id=fs$i")
-        ((i++))
+        ((++i))
     done
 
     local pf; pf=$(mktemp)
@@ -214,7 +245,9 @@ JSONC
     oc_ssh "$OC_USER@localhost" \
         "sudo mkdir -p '$guest' && sudo mount -t 9p -o trans=virtio,version=9p2000.L work '$guest' && sudo chown $OC_USER:$OC_USER '$guest'"
 
-    oc_ssh -t "$OC_USER@localhost" "cd '$guest'; exec \$HOME/.opencode/bin/opencode$(printf ' %q' "$@")"
+    local env_prefix=""
+    for _e in "${OC_ENV[@]+"${OC_ENV[@]}"}"; do env_prefix+="$_e "; done
+    oc_ssh -t "$OC_USER@localhost" "cd '$guest'; ${env_prefix}exec \$HOME/.opencode/bin/opencode$(printf ' %q' "$@")"
 
     trap - EXIT
     oc_reset_term
@@ -237,6 +270,7 @@ Usage: opencode [command]
   stop --all    Stop all running VMs
   --help        Show this help
 
+Any other arguments are forwarded to OpenCode inside the VM.
 Each invocation gets its own isolated VM.
 Override defaults with environment variables: OC_RAM, OC_CPUS, OC_DISK_SIZE.
 EOF
@@ -245,6 +279,6 @@ EOF
     list)       cmd_list ;;
     stop)       shift; cmd_stop "$@" ;;
     "")         cmd_run ;;
-    -*)         cmd_run "$@" ;;
-    *)          echo "Unknown command: $1" >&2; echo "Run 'opencode --help' for usage." >&2; exit 1 ;;
+    *)          echo "Forwarding to OpenCode inside VM: $*"
+                cmd_run "$@" ;;
 esac
