@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: opencode [build|list|stop|--help]
+# Usage: opencode [build|list|stop|ssh|--help]
 # Add the directory containing this script to your $PATH.
 
 set -euo pipefail
@@ -146,6 +146,17 @@ cmd_stop() {
     oc_stop "$f"
 }
 
+cmd_ssh() {
+    [[ -n "${1:-}" ]] || { echo "Usage: opencode ssh <instance-id>" >&2; exit 1; }
+    local f="$OC_INST/${1}.state"
+    [[ -f "$f" ]] || { echo "Unknown instance: $1" >&2; exit 1; }
+    local pid oc_port dir
+    IFS=$'\t' read -r pid oc_port dir < "$f"
+    kill -0 "$pid" 2>/dev/null || { rm -f "$f"; echo "Instance $1 is not running" >&2; exit 1; }
+    shift
+    oc_ssh -tt "$OC_USER@localhost" "$@"
+}
+
 cmd_run() {
     if [[ ! -f "$OC_IMG" ]]; then
         echo "No base image found, building one now..."
@@ -266,6 +277,7 @@ Usage: opencode [command]
   (no args)     Boot a VM, mount $PWD, run OpenCode CLI, destroy on exit
   build         Build the base VM image (runs automatically on first use)
   list          List running VM instances
+  ssh <id>      SSH into a running VM (use 'list' to find the id)
   stop <id>     Stop a running VM (use 'list' to find the id)
   stop --all    Stop all running VMs
   --help        Show this help
@@ -277,6 +289,7 @@ EOF
         ;;
     build)      cmd_build ;;
     list)       cmd_list ;;
+    ssh)        shift; cmd_ssh "$@" ;;
     stop)       shift; cmd_stop "$@" ;;
     "")         cmd_run ;;
     *)          echo "Forwarding to OpenCode inside VM: $*"

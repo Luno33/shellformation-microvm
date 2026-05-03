@@ -30,6 +30,7 @@ cd ~/Projects/my-app
 opencode                # boot VM, mount $PWD, open CLI, destroy on exit
 opencode build          # build base image manually (auto on first run)
 opencode list           # show running VMs
+opencode ssh <id>       # SSH into a running VM
 opencode stop <id>      # stop a specific VM
 opencode stop --all     # stop all VMs
 opencode --help         # show help
