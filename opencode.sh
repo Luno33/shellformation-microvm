@@ -11,7 +11,7 @@ OC_USER="dev"
 OC_DISK_SIZE="${OC_DISK_SIZE:-10G}"
 OC_INST="$OC_DATA/instances"
 OC_ENV=(
-    #"OPENCODE_ENABLE_EXA=true" # Enables Exa websearch, disabled for custom providers by default
+    "OPENCODE_ENABLE_EXA=true" # Enables Exa websearch, disabled for custom providers by default
 )
 OC_SHARES=(
     "$OC_DATA/opencode:/home/$OC_USER/.config/opencode:occonfig"
@@ -54,6 +54,7 @@ oc_reset_term() { stty sane 2>/dev/null; printf '\e[?1000l\e[?1003l\e[?1006l\e[?
 oc_ssh() {
     ssh -p "$oc_port" -i "$OC_DATA/vm_key" \
         -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
+        -o "SetEnv TERM=xterm-256color" \
         "$@"
 }
 
@@ -247,7 +248,7 @@ JSONC
 
     local env_prefix=""
     for _e in "${OC_ENV[@]+"${OC_ENV[@]}"}"; do env_prefix+="$_e "; done
-    oc_ssh -t "$OC_USER@localhost" "cd '$guest'; ${env_prefix}exec \$HOME/.opencode/bin/opencode$(printf ' %q' "$@")"
+    oc_ssh -tt "$OC_USER@localhost" "cd '$guest'; ${env_prefix}exec \$HOME/.opencode/bin/opencode$(printf ' %q' "$@")"
 
     trap - EXIT
     oc_reset_term
