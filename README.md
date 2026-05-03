@@ -1,6 +1,6 @@
 # OpenCode VM
 
-Ephemeral QEMU VM for [OpenCode](https://opencode.ai) CLI, connecting to llama.cpp on the host. Boots in snapshot mode so all disk changes are discarded on shutdown. Your project directory is mounted read-write via 9p.
+Ephemeral QEMU VM for [OpenCode](https://opencode.ai) CLI. Boots in snapshot mode so all disk changes are discarded on shutdown. Your project directory is mounted read-write via 9p.
 
 ## Prerequisites
 
@@ -56,7 +56,7 @@ To change defaults permanently, edit the values at the top of `opencode.sh`.
 
 On first run, default configs are written to `~/.opencode-config/opencode/` and mounted into the VM. Edit `opencode.jsonc` to change the model provider, base URL, or permissions. Edit `tui.jsonc` for UI settings.
 
-The default provider points at `http://10.0.2.2:8080/v1`, which is the host IP as seen from inside QEMU user networking.
+The default provider is configured for a llama.cpp server at `http://10.0.2.2:8080/v1` (`10.0.2.2` is the host IP as seen from inside QEMU user networking). If your inference server runs on a different machine, update `baseURL` accordingly. The VM can reach any routable address.
 
 ### Shared directories
 
