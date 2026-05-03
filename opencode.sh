@@ -9,6 +9,7 @@ OC_RAM="${OC_RAM:-2G}"
 OC_CPUS="${OC_CPUS:-2}"
 OC_USER="dev"
 OC_DISK_SIZE="${OC_DISK_SIZE:-10G}"
+OC_IMG="$OC_DATA/images/opencode.qcow2"
 OC_INST="$OC_DATA/instances"
 OC_ENV=(
     "OPENCODE_ENABLE_EXA=true" # Enables Exa websearch, disabled for custom providers by default
@@ -48,8 +49,7 @@ case "$OC_ARCH" in
         ;;
 esac
 
-# Reset terminal line discipline and disable mouse tracking left by TUI apps
-oc_reset_term() { stty sane 2>/dev/null; printf '\e[?1000l\e[?1003l\e[?1006l\e[?1049l' 2>/dev/null; }
+oc_reset_term() { reset 2>/dev/null; }
 
 oc_ssh() {
     ssh -p "$oc_port" -i "$OC_DATA/vm_key" \
@@ -62,29 +62,29 @@ oc_stop() {
     local f="$1" pid port dir
     IFS=$'\t' read -r pid port dir < "$f" 2>/dev/null || { rm -f "$f"; return; }
     if kill -0 "$pid" 2>/dev/null; then
-        oc_port="$port" oc_ssh -o BatchMode=yes "$OC_USER@localhost" 'sudo poweroff' 2>/dev/null || true
+        kill "$pid"
         local i=0; while kill -0 "$pid" 2>/dev/null && (( ++i < 30 )); do sleep 1; done
-        kill -0 "$pid" 2>/dev/null && kill "$pid"
+        kill -0 "$pid" 2>/dev/null && kill -9 "$pid"
     fi
     rm -f "$f"
 }
 
 cmd_build() {
-    mkdir -p "$OC_DATA"
-    local img="$OC_DATA/${OC_IMG_URL##*/}"
-    [[ -f "$OC_DATA/base.qcow2" ]] && { echo "base.qcow2 exists, delete it to rebuild."; exit 1; }
+    mkdir -p "$(dirname "$OC_IMG")"
+    local src="$OC_DATA/images/${OC_IMG_URL##*/}"
+    [[ -f "$OC_IMG" ]] && { echo "$OC_IMG exists, delete it to rebuild."; exit 1; }
     [[ -f "$OC_DATA/vm_key" ]] || ssh-keygen -t ed25519 -f "$OC_DATA/vm_key" -N "" -C "opencode-vm" -q
-    [[ -f "$img" ]] || { echo "Downloading cloud image..."; curl -L -o "$img" --progress-bar "$OC_IMG_URL"; }
+    [[ -f "$src" ]] || { echo "Downloading cloud image..."; curl -L -o "$src" --progress-bar "$OC_IMG_URL"; }
 
-    cp "$img" "$OC_DATA/base.qcow2"
-    qemu-img resize "$OC_DATA/base.qcow2" "$OC_DISK_SIZE" 2>/dev/null
+    cp "$src" "$OC_IMG"
+    qemu-img resize "$OC_IMG" "$OC_DISK_SIZE" 2>/dev/null
 
-    local tmpdir key port http_pid
+    local tmpdir key port http_pid=""
     tmpdir=$(mktemp -d)
-    trap 'rm -rf "$tmpdir"' RETURN
+    trap 'oc_reset_term; kill "${http_pid:-}" 2>/dev/null; wait "${http_pid:-}" 2>/dev/null || true; rm -rf "$tmpdir"' RETURN
     key=$(cat "$OC_DATA/vm_key.pub")
 
-    cat > "$tmpdir/meta-data" <<< "instance-id: opencode-vm"
+    echo "instance-id: opencode-vm" > "$tmpdir/meta-data"
     cat > "$tmpdir/user-data" <<CLOUD
 #cloud-config
 users:
@@ -111,15 +111,14 @@ CLOUD
     port=$(python3 -c "import socket; s=socket.socket(); s.bind(('',0)); print(s.getsockname()[1]); s.close()")
     python3 -m http.server "$port" --directory "$tmpdir" --bind 0.0.0.0 &>/dev/null &
     http_pid=$!
-    trap 'kill "$http_pid" 2>/dev/null; wait "$http_pid" 2>/dev/null || true; rm -rf "$tmpdir"' RETURN
 
     echo "Provisioning VM (a few minutes)..."
     "$OC_QEMU" "${OC_QEMU_ARGS[@]}" -m "$OC_RAM" -smp "$OC_CPUS" \
-        -drive "file=$OC_DATA/base.qcow2,format=qcow2,if=virtio" \
+        -drive "file=$OC_IMG,format=qcow2,if=virtio" \
         -smbios "type=1,serial=ds=nocloud-net;s=http://10.0.2.2:${port}/" \
         -device virtio-net-pci,netdev=net0 -netdev user,id=net0 \
         -nographic || true
-    echo "Done, $OC_DATA/base.qcow2 ready."
+    echo "Done, $OC_IMG ready."
 }
 
 cmd_list() {
@@ -148,7 +147,7 @@ cmd_stop() {
 }
 
 cmd_run() {
-    if [[ ! -f "$OC_DATA/base.qcow2" ]]; then
+    if [[ ! -f "$OC_IMG" ]]; then
         echo "No base image found, building one now..."
         cmd_build
     fi
@@ -226,7 +225,7 @@ JSONC
 
     local pf; pf=$(mktemp)
     "$OC_QEMU" "${OC_QEMU_ARGS[@]}" -m "$OC_RAM" -smp "$OC_CPUS" -snapshot \
-        -drive "file=$OC_DATA/base.qcow2,format=qcow2,if=virtio" \
+        -drive "file=$OC_IMG,format=qcow2,if=virtio" \
         -device virtio-net-pci,netdev=net0 \
         -netdev "user,id=net0,hostfwd=tcp::${oc_port}-:22" \
         -display none -serial none -daemonize \
