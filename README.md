@@ -69,3 +69,7 @@ Delete the base image and the next `opencode` invocation will rebuild it automat
 ```bash
 rm ~/.opencode-config/images/opencode.qcow2
 ```
+
+## Disclaimer
+
+This project is not affiliated with or endorsed by [OpenCode](https://opencode.ai).
