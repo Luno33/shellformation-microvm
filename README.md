@@ -17,11 +17,13 @@ Add to your shell config (`~/.bashrc` or `~/.zshrc`):
 alias opencode='/path/to/opencode-vm/opencode.sh'
 ```
 
-Start llama.cpp on the host:
+The default config expects a local llama.cpp server. Start one with:
 
 ```bash
 llama-server -m model.gguf --host 0.0.0.0 --port 8080
 ```
+
+To use a different provider, edit `~/.opencode-config/opencode/opencode.jsonc`.
 
 ## Usage
 
@@ -42,9 +44,13 @@ Any unrecognized arguments are forwarded to OpenCode inside the VM. Each invocat
 
 ### VM resources
 
+Defaults are 2 GB RAM, 2 CPUs, and 10 GB disk. Override per invocation with environment variables:
+
 ```bash
 OC_RAM=4G OC_CPUS=4 OC_DISK_SIZE=20G opencode
 ```
+
+To change defaults permanently, edit the values at the top of `opencode.sh`.
 
 ### OpenCode config
 
@@ -58,7 +64,8 @@ Your current working directory is always mounted into the VM. The `OC_SHARES` ar
 
 ## Rebuild
 
+Delete the base image and the next `opencode` invocation will rebuild it automatically:
+
 ```bash
-rm ~/.opencode-config/base.qcow2
-opencode build
+rm ~/.opencode-config/images/opencode.qcow2
 ```
