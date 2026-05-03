@@ -212,7 +212,7 @@ JSONC
     "enabled": true
   },
   "diff_style": "auto",
-  "mouse": false
+  "mouse": true
 }
 JSONC
         echo "Installed default config to $oc_cfg/tui.jsonc"
