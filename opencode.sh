@@ -49,7 +49,7 @@ case "$OC_ARCH" in
         ;;
 esac
 
-oc_reset_term() { reset 2>/dev/null; }
+oc_reset_term() { reset 2>/dev/null || true; }
 
 oc_ssh() {
     ssh -p "$oc_port" -i "$OC_DATA/vm_key" \
@@ -59,14 +59,15 @@ oc_ssh() {
 }
 
 oc_stop() {
-    local f="$1" pid port dir
-    IFS=$'\t' read -r pid port dir < "$f" 2>/dev/null || { rm -f "$f"; return; }
-    if kill -0 "$pid" 2>/dev/null; then
-        kill "$pid"
-        local i=0; while kill -0 "$pid" 2>/dev/null && (( ++i < 30 )); do sleep 1; done
-        kill -0 "$pid" 2>/dev/null && kill -9 "$pid"
-    fi
-    rm -f "$f"
+    local f="$1" name pid port dir
+    name="$(basename "$f" .state)"
+    IFS=$'\t' read -r pid port dir < "$f" 2>/dev/null || { rm -f "$f"; echo "Cleaned stale $name"; return; }
+    if ! kill -0 "$pid" 2>/dev/null; then rm -f "$f"; echo "Cleaned stale $name (pid $pid gone)"; return; fi
+    kill "$pid" 2>/dev/null || { rm -f "$f"; echo "Error stopping $name (signal failed)" >&2; return 1; }
+    printf "Stopping %s" "$name"
+    local i=0; while kill -0 "$pid" 2>/dev/null && (( ++i < 30 )); do printf "."; sleep 1; done
+    kill -0 "$pid" 2>/dev/null && kill -9 "$pid" 2>/dev/null
+    rm -f "$f"; echo " done"
 }
 
 cmd_build() {
@@ -135,7 +136,6 @@ cmd_stop() {
     if [[ "${1:-}" == "--all" ]]; then
         for f in "$OC_INST"/*.state; do
             [[ -f "$f" ]] || continue
-            echo "Stopping $(basename "$f" .state)..."
             oc_stop "$f"
         done
         return
@@ -177,7 +177,7 @@ cmd_run() {
       },
       "models": {
         "default": {
-          "name": "QWEN3.6 35B A3B"
+          "name": "LLAMA SERVER"
         }
       }
     }
@@ -247,7 +247,7 @@ JSONC
 
     local env_prefix=""
     for _e in "${OC_ENV[@]+"${OC_ENV[@]}"}"; do env_prefix+="$_e "; done
-    oc_ssh -tt "$OC_USER@localhost" "cd '$guest'; ${env_prefix}exec \$HOME/.opencode/bin/opencode$(printf ' %q' "$@")"
+    oc_ssh -tt "$OC_USER@localhost" "cd '$guest'; ${env_prefix}exec \$HOME/.opencode/bin/opencode$(printf ' %q' "$@")" || true
 
     trap - EXIT
     oc_reset_term
