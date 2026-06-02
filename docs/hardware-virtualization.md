@@ -1,4 +1,4 @@
-# KVM (Kernel-based Virtual Machine) and Virtual Machine Isolation
+# Hardware Virtualization and Virtual Machine Isolation
 
 ## What is KVM
 
@@ -42,6 +42,14 @@ When the hypervisor puts a CPU core into guest mode, the code running there **ph
 - See host devices, processes, or filesystems.
 
 This is not software isolation like containers (where the kernel hides things with namespaces but the guest shares the same kernel). The **CPU itself** refuses to let the guest touch anything outside its assigned memory and virtual devices.
+
+### Same Architecture Only
+
+Virtualization runs only guests of the host CPU's architecture. Apple Silicon runs ARM64 guests; x86 guests need emulation (QEMU TCG) or translation (Rosetta 2), both much slower. So on Apple Silicon every fast guest is ARM64, whatever the VMM.
+
+### Nested Virtualization
+
+Running a hypervisor inside a guest needs explicit hardware support. On Apple Silicon it exists only on M3 and later; M1 and M2 cannot. So a VMM on the host (one layer) works on any M-chip, but a VMM inside another VM (such as Podman's krun runtime inside the macOS podman machine) needs M3+. Container nesting (Docker-in-Docker) is unrelated: it shares the guest kernel, uses no second hypervisor, and runs fine on M1.
 
 ## What the VMM (Virtual Machine Monitor) Does
 

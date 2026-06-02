@@ -4,7 +4,7 @@
 
 MicroVM is an architecture pattern: take a traditional virtual machine and strip it down to the minimum needed to boot a Linux kernel. Remove the BIOS/UEFI firmware, PCI (Peripheral Component Interconnect) bus emulation, USB, display, ACPI (Advanced Configuration and Power Interface) tables, and all legacy hardware emulation. What remains is a tiny VMM (Virtual Machine Monitor) that boots a kernel in milliseconds instead of seconds, using a fraction of the memory.
 
-The isolation is identical to a full VM. The guest still gets its own kernel, separated by the hardware hypervisor (see [kvm.md](kvm.md)). The guest just doesn't get a simulated 1990s PC to boot on.
+The isolation is identical to a full VM. The guest still gets its own kernel, separated by the hardware hypervisor (see [hardware-virtualization.md](hardware-virtualization.md)). The guest just doesn't get a simulated 1990s PC to boot on.
 
 ### Direct Kernel Boot
 
