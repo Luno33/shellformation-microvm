@@ -31,6 +31,21 @@ The microVM board is therefore `microvm` on x86_64 and a stripped `virt` on arm6
 
 Practical rule: **pin an explicit machine name** (e.g. `microvm`). Distros remap the bare `pc`/`q35` aliases and the default machine to their own revision (on a noble host the default is `pc-i440fx-noble-v2`).
 
+## How virtio devices attach: virtio-pci vs virtio-mmio
+
+A virtio device (virtio-net, virtio-blk) needs a **transport**: the mechanism by which the guest discovers the device and reaches its control registers. QEMU offers two.
+
+**virtio-pci.** The device appears on an emulated Peripheral Component Interconnect (PCI) bus. The guest finds it by enumerating the bus, reading each slot's identity and where its registers are mapped. It supports rich features like Message Signalled Interrupts and device hotplug, but it needs the whole PCI host bridge, the legacy machinery microVMs want gone.
+
+**virtio-mmio.** The device's registers sit at a fixed physical address with one interrupt, reached by ordinary memory reads and writes (Memory-Mapped Input Output). There is no bus to scan, so the guest must be told where each device lives. That comes from a device tree, from Advanced Configuration and Power Interface (ACPI) tables, or from the kernel command line (the `virtio_mmio.device=` entries QEMU can append for you).
+
+Which transport each board uses:
+
+- `microvm` has no PCI bus at all, so it mandates virtio-mmio. With ACPI on (its default) the guest discovers the mmio devices from ACPI tables and also gets a clean poweroff, so no manual command line entries are needed.
+- `virt` and the PC boards have PCI, and virtio-pci is the native, preferred transport there. So arm64 stays on virtio-pci.
+
+In QEMU device names the suffix is the transport: `virtio-net-pci` carries its own PCI transport, while `virtio-net-device` is the bare device that binds to whatever virtio bus the board provides (virtio-mmio on `microvm`).
+
 ## Firmware boot vs direct kernel boot
 
 The boot job is: get the kernel into memory and jump to it. Two ways.

@@ -24,20 +24,23 @@ case "$OC_ARCH" in
         OC_QEMU="qemu-system-x86_64"
         OC_ARCH_TAG="amd64"
         OC_CONSOLE="ttyS0"
-        OC_QEMU_ARGS=(-cpu host)
-        [[ -e /dev/kvm ]] && OC_QEMU_ARGS+=(-enable-kvm)
+        OC_ACCEL=(-cpu host)
+        [[ -e /dev/kvm ]] && OC_ACCEL+=(-enable-kvm)
+        OC_MACHINE=(-machine microvm,rtc=on)  # rtc=on: correct clock at build
+        OC_VIRTIO_TRANSPORT="device"  # virtio-mmio: microvm has no PCI
         ;;
     aarch64|arm64)
         OC_QEMU="qemu-system-aarch64"
         OC_ARCH_TAG="arm64"
         OC_CONSOLE="ttyAMA0"
-        OC_QEMU_ARGS=(-machine virt)
+        OC_MACHINE=(-machine virt)  # virtio-pci is virt's native transport
+        OC_VIRTIO_TRANSPORT="pci"  # virtio-pci transport
         if [[ "$(uname -s)" == "Darwin" ]]; then
-            OC_QEMU_ARGS+=(-accel hvf -cpu host)
+            OC_ACCEL=(-accel hvf -cpu host)
         elif [[ -e /dev/kvm ]]; then
-            OC_QEMU_ARGS+=(-enable-kvm -cpu host)
+            OC_ACCEL=(-enable-kvm -cpu host)
         else
-            OC_QEMU_ARGS+=(-accel tcg -cpu cortex-a72)
+            OC_ACCEL=(-accel tcg -cpu cortex-a72)
         fi
         ;;
     *)
@@ -135,11 +138,13 @@ CLOUD
     http_pid=$!
 
     echo "Provisioning VM (a few minutes)..."
-    "$OC_QEMU" "${OC_QEMU_ARGS[@]}" -m "$OC_RAM" -smp "$OC_CPUS" \
-        -kernel "$OC_KERNEL" -initrd "$OC_INITRD" -append "$OC_APPEND" \
-        -drive "file=$OC_IMG,format=qcow2,if=virtio" \
-        -smbios "type=1,serial=ds=nocloud-net;s=http://10.0.2.2:${port}/" \
-        -device virtio-net-pci,netdev=net0 -netdev user,id=net0 \
+    # seed URL on the kernel cmdline (microvm has no SMBIOS)
+    "$OC_QEMU" "${OC_MACHINE[@]}" "${OC_ACCEL[@]}" -m "$OC_RAM" -smp "$OC_CPUS" \
+        -kernel "$OC_KERNEL" -initrd "$OC_INITRD" \
+        -append "$OC_APPEND ds=nocloud-net;s=http://10.0.2.2:${port}/" \
+        -drive "file=$OC_IMG,format=qcow2,if=none,id=disk" \
+        -device "virtio-blk-$OC_VIRTIO_TRANSPORT,drive=disk" \
+        -device "virtio-net-$OC_VIRTIO_TRANSPORT,netdev=net0" -netdev user,id=net0 \
         -nographic || true
     echo "Done, $OC_IMG ready."
 }
@@ -247,23 +252,27 @@ JSONC
 
     oc_port=$(python3 -c "import socket; s=socket.socket(); s.bind(('',0)); print(s.getsockname()[1]); s.close()")
 
-    local fs=(-virtfs "local,path=$PWD,mount_tag=work,security_model=mapped-xattr,id=fs-work")
+    # explicit fsdev+device so the transport follows the board (-virtfs is PCI-only)
+    local fs=(-fsdev "local,id=fs-work,path=$PWD,security_model=mapped-xattr"
+              -device "virtio-9p-$OC_VIRTIO_TRANSPORT,fsdev=fs-work,mount_tag=work")
     local i=0
     for share in "${OC_SHARES[@]}"; do
         IFS=':' read -r hp gp tag <<< "$share"
         [[ -d "$hp" ]] || mkdir -p "$hp"
-        fs+=(-virtfs "local,path=$hp,mount_tag=$tag,security_model=mapped-xattr,id=fs$i")
+        fs+=(-fsdev "local,id=fs$i,path=$hp,security_model=mapped-xattr"
+             -device "virtio-9p-$OC_VIRTIO_TRANSPORT,fsdev=fs$i,mount_tag=$tag")
         ((++i))
     done
 
     local pf; pf=$(mktemp)
-    "$OC_QEMU" "${OC_QEMU_ARGS[@]}" -m "$OC_RAM" -smp "$OC_CPUS" -snapshot \
+    "$OC_QEMU" "${OC_MACHINE[@]}" "${OC_ACCEL[@]}" -m "$OC_RAM" -smp "$OC_CPUS" -snapshot \
         -kernel "$OC_KERNEL" -initrd "$OC_INITRD" -append "$OC_APPEND" \
-        -drive "file=$OC_IMG,format=qcow2,if=virtio" \
-        -device virtio-net-pci,netdev=net0 \
+        -drive "file=$OC_IMG,format=qcow2,if=none,id=disk" \
+        -device "virtio-blk-$OC_VIRTIO_TRANSPORT,drive=disk" \
+        -device "virtio-net-$OC_VIRTIO_TRANSPORT,netdev=net0" \
         -netdev "user,id=net0,hostfwd=tcp::${oc_port}-:22" \
         -display none -serial none -daemonize \
-        -pidfile "$pf" -device virtio-balloon "${fs[@]}"
+        -pidfile "$pf" -device "virtio-balloon-$OC_VIRTIO_TRANSPORT" "${fs[@]}"
 
     printf "%s\t%s\t%s\n" "$(cat "$pf")" "$oc_port" "$PWD" > "$sf"
     rm -f "$pf"
