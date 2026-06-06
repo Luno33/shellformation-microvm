@@ -1,0 +1,52 @@
+# QEMU Machines and Boot
+
+The concepts this project's virtualization rests on: what a QEMU machine is, how emulated boards differ across architectures, and how a virtual machine boots.
+
+## What a "machine" is
+
+A QEMU **machine** (machine type, board model) is the emulated motherboard: the chipset, buses, memory map, fixed peripherals, and where firmware and the CPU reset vector live. `-machine <name>` picks which board QEMU emulates. The CPU (`-cpu`) is chosen separately: the machine is the board the CPU sits in. List them with `qemu-system-<arch> -machine help`.
+
+## The boards we care about
+
+QEMU emulates many boards per architecture, of two kinds:
+
+- **Real-hardware models** reproduce a physical machine. On x86 the general-purpose ones model real Intel chipsets: `pc` (i440FX, 1996, PCI only) and `q35` (Q35/ICH9, 2009, adds PCI Express). On arm64 they are specific devices like `raspi3b` or `cubieboard`, useful only for emulating that exact device.
+- **Invented-for-virtualization boards** have no physical counterpart. On arm64 this is `virt`, the general-purpose virtual board. On x86 it is `microvm`, a stripped minimal one.
+
+The asymmetry between the two architectures:
+
+- x86 has no purely virtual *general* board. A normal x86 VM runs on `q35`/`pc`, which model real chipsets and inherit their legacy (BIOS handoff, PCI host bridge, ACPI). `microvm` was invented to throw that out, with devices on virtio-mmio. It exists **only on x86_64**.
+- arm64's general board `virt` is itself invented and already minimal (device tree, direct kernel boot, virtio), so no arm `microvm` is needed: strip `virt` and it already is a microVM. `virt` exists **only on arm64 (and RISC-V)**.
+
+The microVM board is therefore `microvm` on x86_64 and a stripped `virt` on arm64.
+
+## Versioned machine names (the "Ubuntu 22.04 PC" entries)
+
+`-machine help` shows many entries like `pc-q35-jammy` ("Ubuntu 22.04 PC") and `pc-q35-8.2` ("Standard PC"). These are the **same board frozen at a specific hardware revision**, not different OSes:
+
+- The year in the description (1996, 2009) is the **real Intel chipset** being modelled, not a version.
+- Between releases QEMU changes default device versions, CPU features, and ACPI tables. Live migration and saved-state restore need byte-identical hardware on both ends, so each revision is frozen behind a versioned name. `pc-q35-8.2` keeps presenting 8.2 hardware even under a newer QEMU.
+- Upstream versions by QEMU number (`-8.2`). Ubuntu adds codename aliases (`-jammy`, `-noble`, plus `-hpb` and `-maxcpus` variants) to pin hardware across a distro lifecycle. These appear only on x86 `pc`/`q35`. The arm `virt` board is versioned by QEMU number only.
+- The guest OS is unrelated: any OS runs on any of these boards. The codename is a hardware-ABI tag.
+
+Practical rule: **pin an explicit machine name** (e.g. `microvm`). Distros remap the bare `pc`/`q35` aliases and the default machine to their own revision (on a noble host the default is `pc-i440fx-noble-v2`).
+
+## Firmware boot vs direct kernel boot
+
+The boot job is: get the kernel into memory and jump to it. Two ways.
+
+**Firmware boot (the standard way physical machines boot).** Mimics real hardware as a relay: CPU starts in firmware (BIOS, or **UEFI** on modern systems) -> firmware initialises hardware and scans for disks -> loads a bootloader (GRUB) from disk -> bootloader finds kernel + initramfs on the disk filesystem -> jumps to the kernel. Right for real hardware that must discover unknown devices. It costs seconds and needs firmware ROM, a bootloader, and a bootable partitioned disk. UEFI is just the modern firmware doing the first stages. A VM can boot this way too, loading a UEFI blob (e.g. edk2) as its firmware.
+
+**Direct kernel boot (the microVM way).** A VM has no unknown hardware to discover, so QEMU plays bootloader itself:
+
+- `-kernel <vmlinuz>`: load the kernel straight into guest RAM.
+- `-initrd <initramfs>`: optional small temporary root in RAM. Holds the drivers the kernel needs to reach the real root disk (e.g. virtio-blk), then hands off and is discarded. Skippable if those drivers are built into the kernel.
+- `-append "<cmdline>"`: kernel command line, e.g. `root=/dev/vda1 console=ttyS0`.
+
+The CPU then executes the kernel immediately: no firmware, no bootloader, boot in milliseconds. The real root filesystem is the disk named by `root=`, mounted directly instead of found by a bootloader. The initramfs is not it. Direct kernel boot is what gives microVMs their millisecond boot on both architectures. The dedicated x86 `microvm` board strips even more on top.
+
+The initramfs lives in RAM only because the kernel has no disk access yet, not as a way to make the VM ephemeral. A guest can be built to run entirely from the initramfs with no root disk, but that is a separate filesystem choice, independent of how the kernel is booted.
+
+## The serial console differs by architecture
+
+A microVM has no screen, so the kernel prints boot messages and the shell to a serial port. `console=` in the kernel command line names that port, and the name differs by board: `console=ttyS0` on x86, `console=ttyAMA0` on the arm64 `virt` board. Name the wrong one and the screen stays blank even though the guest booted.
