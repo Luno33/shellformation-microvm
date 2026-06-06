@@ -22,13 +22,15 @@ OC_ARCH="$(uname -m)"
 case "$OC_ARCH" in
     x86_64|amd64)
         OC_QEMU="qemu-system-x86_64"
-        OC_IMG_URL="https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img"
+        OC_ARCH_TAG="amd64"
+        OC_CONSOLE="ttyS0"
         OC_QEMU_ARGS=(-cpu host)
         [[ -e /dev/kvm ]] && OC_QEMU_ARGS+=(-enable-kvm)
         ;;
     aarch64|arm64)
         OC_QEMU="qemu-system-aarch64"
-        OC_IMG_URL="https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-arm64.img"
+        OC_ARCH_TAG="arm64"
+        OC_CONSOLE="ttyAMA0"
         OC_QEMU_ARGS=(-machine virt)
         if [[ "$(uname -s)" == "Darwin" ]]; then
             OC_QEMU_ARGS+=(-accel hvf -cpu host)
@@ -37,11 +39,6 @@ case "$OC_ARCH" in
         else
             OC_QEMU_ARGS+=(-accel tcg -cpu cortex-a72)
         fi
-        for _p in /opt/homebrew/share/qemu/edk2-aarch64-code.fd \
-                   /usr/share/AAVMF/AAVMF_CODE.fd \
-                   /usr/share/qemu-efi-aarch64/QEMU_EFI.fd; do
-            [[ -f "$_p" ]] && { OC_QEMU_ARGS+=(-bios "$_p"); break; }
-        done
         ;;
     *)
         echo "Unsupported architecture: $OC_ARCH" >&2
@@ -49,7 +46,27 @@ case "$OC_ARCH" in
         ;;
 esac
 
+OC_IMG_BASE="https://cloud-images.ubuntu.com/noble/current"
+OC_IMG_URL="$OC_IMG_BASE/noble-server-cloudimg-$OC_ARCH_TAG.img"
+OC_KERNEL_URL="$OC_IMG_BASE/unpacked/noble-server-cloudimg-$OC_ARCH_TAG-vmlinuz-generic"
+OC_INITRD_URL="$OC_IMG_BASE/unpacked/noble-server-cloudimg-$OC_ARCH_TAG-initrd-generic"
+OC_SUMS_URL="$OC_IMG_BASE/SHA256SUMS"                    # covers the .img
+OC_UNPACKED_SUMS_URL="$OC_IMG_BASE/unpacked/SHA256SUMS"  # covers kernel and initrd
+OC_KERNEL="$OC_DATA/images/${OC_KERNEL_URL##*/}"
+OC_INITRD="$OC_DATA/images/${OC_INITRD_URL##*/}"
+OC_APPEND="root=LABEL=cloudimg-rootfs ro console=$OC_CONSOLE"
+
 oc_reset_term() { reset 2>/dev/null || true; }
+
+oc_fetch_verified() {
+    local url="$1" dest="$2" sums="$3" name expected actual
+    name="$(basename "$dest")"
+    [[ -f "$dest" ]] || curl -fL -o "$dest" --progress-bar "$url"
+    expected="$(curl -fsSL "$sums" | awk -v n="$name" '$2 == n || $2 == "*"n {print $1; exit}')"
+    [[ -n "$expected" ]] || { echo "No checksum published for $name" >&2; exit 1; }
+    actual="$(shasum -a 256 "$dest" | awk '{print $1}')"
+    [[ "$expected" == "$actual" ]] || { echo "Checksum mismatch for $name (corrupt download), removing" >&2; rm -f "$dest"; exit 1; }
+}
 
 oc_ssh() {
     ssh -p "$oc_port" -i "$OC_DATA/vm_key" \
@@ -75,7 +92,11 @@ cmd_build() {
     local src="$OC_DATA/images/${OC_IMG_URL##*/}"
     [[ -f "$OC_IMG" ]] && { echo "$OC_IMG exists, delete it to rebuild."; exit 1; }
     [[ -f "$OC_DATA/vm_key" ]] || ssh-keygen -t ed25519 -f "$OC_DATA/vm_key" -N "" -C "opencode-vm" -q
-    [[ -f "$src" ]] || { echo "Downloading cloud image..."; curl -L -o "$src" --progress-bar "$OC_IMG_URL"; }
+
+    echo "Fetching and verifying boot artifacts..."
+    oc_fetch_verified "$OC_IMG_URL" "$src" "$OC_SUMS_URL"
+    oc_fetch_verified "$OC_KERNEL_URL" "$OC_KERNEL" "$OC_UNPACKED_SUMS_URL"
+    oc_fetch_verified "$OC_INITRD_URL" "$OC_INITRD" "$OC_UNPACKED_SUMS_URL"
 
     cp "$src" "$OC_IMG"
     qemu-img resize "$OC_IMG" "$OC_DISK_SIZE" 2>/dev/null
@@ -115,6 +136,7 @@ CLOUD
 
     echo "Provisioning VM (a few minutes)..."
     "$OC_QEMU" "${OC_QEMU_ARGS[@]}" -m "$OC_RAM" -smp "$OC_CPUS" \
+        -kernel "$OC_KERNEL" -initrd "$OC_INITRD" -append "$OC_APPEND" \
         -drive "file=$OC_IMG,format=qcow2,if=virtio" \
         -smbios "type=1,serial=ds=nocloud-net;s=http://10.0.2.2:${port}/" \
         -device virtio-net-pci,netdev=net0 -netdev user,id=net0 \
@@ -236,6 +258,7 @@ JSONC
 
     local pf; pf=$(mktemp)
     "$OC_QEMU" "${OC_QEMU_ARGS[@]}" -m "$OC_RAM" -smp "$OC_CPUS" -snapshot \
+        -kernel "$OC_KERNEL" -initrd "$OC_INITRD" -append "$OC_APPEND" \
         -drive "file=$OC_IMG,format=qcow2,if=virtio" \
         -device virtio-net-pci,netdev=net0 \
         -netdev "user,id=net0,hostfwd=tcp::${oc_port}-:22" \
@@ -265,7 +288,7 @@ JSONC
     oc_stop "$sf"
 }
 
-for _cmd in "$OC_QEMU" qemu-img ssh ssh-keygen python3 curl; do
+for _cmd in "$OC_QEMU" qemu-img ssh ssh-keygen python3 curl shasum; do
     command -v "$_cmd" &>/dev/null || { echo "Missing required tool: $_cmd" >&2; exit 1; }
 done
 
