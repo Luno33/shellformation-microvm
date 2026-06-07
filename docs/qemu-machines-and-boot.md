@@ -95,6 +95,16 @@ Seccomp is the Linux kernel facility that restricts which system calls a process
 
 Our microVM needs none relaxed: usermode networking and unpinned virtual CPUs sidestep `spawn` and `resourcecontrol`, and 9p sharing is in-process (no fork). The one trap is `-daemonize`, whose fork runs after the filter installs and is killed, so background QEMU from the shell instead. The filter installs once at startup, fail-closed: a host that cannot install it gets a QEMU that exits rather than runs unprotected.
 
+## How the host shares files in: 9p vs virtiofs
+
+A share lets the guest read and write a host directory. QEMU offers two mechanisms, differing in where the file server runs.
+
+**9p (Plan 9 filesystem protocol).** The server is inside QEMU. The guest mounts a virtio-9p device and QEMU answers each request against the host directory. No extra process, no extra host binary, and it runs wherever QEMU runs, macOS included.
+
+**virtiofs.** The server is a separate host daemon, `virtiofsd`, reached over the vhost-user protocol. It is faster, but costs two things. It is a second host binary, so no longer "QEMU only". And because that daemon must reach the guest's requests, QEMU backs all guest RAM as shared memory the daemon can map, widening boundary two above: a separate host process now holds the whole guest's memory.
+
+virtiofs is a performance add-on. A self-contained runner wanting one trusted dependency and a narrow host boundary stays on 9p: no second daemon, no process mapping guest RAM, identical on Linux and macOS. virtiofsd is Linux-centric anyway (it leans on `memfd` and similar), so macOS is not an option there today.
+
 ## The serial console differs by architecture
 
 A microVM has no screen, so the kernel prints boot messages and the shell to a serial port. `console=` in the kernel command line names that port, and the name differs by board: `console=ttyS0` on x86, `console=ttyAMA0` on the arm64 `virt` board. Name the wrong one and the screen stays blank even though the guest booted.
