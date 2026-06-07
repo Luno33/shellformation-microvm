@@ -22,26 +22,26 @@ OC_ARCH="$(uname -m)"
 case "$OC_ARCH" in
     x86_64|amd64)
         OC_QEMU="qemu-system-x86_64"
-        OC_IMG_URL="https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img"
-        OC_QEMU_ARGS=(-cpu host)
-        [[ -e /dev/kvm ]] && OC_QEMU_ARGS+=(-enable-kvm)
+        OC_ARCH_TAG="amd64"
+        OC_CONSOLE="ttyS0"
+        OC_ACCEL=(-cpu host)
+        [[ -e /dev/kvm ]] && OC_ACCEL+=(-enable-kvm)
+        OC_MACHINE=(-machine microvm,rtc=on)  # rtc=on: correct clock at build
+        OC_VIRTIO_TRANSPORT="device"  # virtio-mmio: microvm has no PCI
         ;;
     aarch64|arm64)
         OC_QEMU="qemu-system-aarch64"
-        OC_IMG_URL="https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-arm64.img"
-        OC_QEMU_ARGS=(-machine virt)
+        OC_ARCH_TAG="arm64"
+        OC_CONSOLE="ttyAMA0"
+        OC_MACHINE=(-machine virt)  # virtio-pci is virt's native transport
+        OC_VIRTIO_TRANSPORT="pci"  # virtio-pci transport
         if [[ "$(uname -s)" == "Darwin" ]]; then
-            OC_QEMU_ARGS+=(-accel hvf -cpu host)
+            OC_ACCEL=(-accel hvf -cpu host)
         elif [[ -e /dev/kvm ]]; then
-            OC_QEMU_ARGS+=(-enable-kvm -cpu host)
+            OC_ACCEL=(-enable-kvm -cpu host)
         else
-            OC_QEMU_ARGS+=(-accel tcg -cpu cortex-a72)
+            OC_ACCEL=(-accel tcg -cpu cortex-a72)
         fi
-        for _p in /opt/homebrew/share/qemu/edk2-aarch64-code.fd \
-                   /usr/share/AAVMF/AAVMF_CODE.fd \
-                   /usr/share/qemu-efi-aarch64/QEMU_EFI.fd; do
-            [[ -f "$_p" ]] && { OC_QEMU_ARGS+=(-bios "$_p"); break; }
-        done
         ;;
     *)
         echo "Unsupported architecture: $OC_ARCH" >&2
@@ -49,7 +49,30 @@ case "$OC_ARCH" in
         ;;
 esac
 
+# Strict seccomp filter, Linux only (see "What the seccomp filter blocks" in docs/qemu-machines-and-boot.md)
+OC_SANDBOX=()
+[[ "$(uname -s)" == "Linux" ]] && OC_SANDBOX=(-sandbox on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny)
+OC_IMG_BASE="https://cloud-images.ubuntu.com/noble/current"
+OC_IMG_URL="$OC_IMG_BASE/noble-server-cloudimg-$OC_ARCH_TAG.img"
+OC_KERNEL_URL="$OC_IMG_BASE/unpacked/noble-server-cloudimg-$OC_ARCH_TAG-vmlinuz-generic"
+OC_INITRD_URL="$OC_IMG_BASE/unpacked/noble-server-cloudimg-$OC_ARCH_TAG-initrd-generic"
+OC_SUMS_URL="$OC_IMG_BASE/SHA256SUMS"                    # covers the .img
+OC_UNPACKED_SUMS_URL="$OC_IMG_BASE/unpacked/SHA256SUMS"  # covers kernel and initrd
+OC_KERNEL="$OC_DATA/images/${OC_KERNEL_URL##*/}"
+OC_INITRD="$OC_DATA/images/${OC_INITRD_URL##*/}"
+OC_APPEND="root=LABEL=cloudimg-rootfs ro console=$OC_CONSOLE"
+
 oc_reset_term() { reset 2>/dev/null || true; }
+
+oc_fetch_verified() {
+    local url="$1" dest="$2" sums="$3" name expected actual
+    name="$(basename "$dest")"
+    [[ -f "$dest" ]] || curl -fL -o "$dest" --progress-bar "$url"
+    expected="$(curl -fsSL "$sums" | awk -v n="$name" '$2 == n || $2 == "*"n {print $1; exit}')"
+    [[ -n "$expected" ]] || { echo "No checksum published for $name" >&2; exit 1; }
+    actual="$(shasum -a 256 "$dest" | awk '{print $1}')"
+    [[ "$expected" == "$actual" ]] || { echo "Checksum mismatch for $name (corrupt download), removing" >&2; rm -f "$dest"; exit 1; }
+}
 
 oc_ssh() {
     ssh -p "$oc_port" -i "$OC_DATA/vm_key" \
@@ -75,17 +98,31 @@ cmd_build() {
     local src="$OC_DATA/images/${OC_IMG_URL##*/}"
     [[ -f "$OC_IMG" ]] && { echo "$OC_IMG exists, delete it to rebuild."; exit 1; }
     [[ -f "$OC_DATA/vm_key" ]] || ssh-keygen -t ed25519 -f "$OC_DATA/vm_key" -N "" -C "opencode-vm" -q
-    [[ -f "$src" ]] || { echo "Downloading cloud image..."; curl -L -o "$src" --progress-bar "$OC_IMG_URL"; }
+
+    echo "Fetching and verifying boot artifacts..."
+    oc_fetch_verified "$OC_IMG_URL" "$src" "$OC_SUMS_URL"
+    oc_fetch_verified "$OC_KERNEL_URL" "$OC_KERNEL" "$OC_UNPACKED_SUMS_URL"
+    oc_fetch_verified "$OC_INITRD_URL" "$OC_INITRD" "$OC_UNPACKED_SUMS_URL"
 
     cp "$src" "$OC_IMG"
     qemu-img resize "$OC_IMG" "$OC_DISK_SIZE" 2>/dev/null
 
-    local tmpdir key port http_pid=""
+    local tmpdir key port http_pid="" now qemu_status=0
     tmpdir=$(mktemp -d)
     trap 'oc_reset_term; kill "${http_pid:-}" 2>/dev/null; wait "${http_pid:-}" 2>/dev/null || true; rm -rf "$tmpdir"' RETURN
     key=$(cat "$OC_DATA/vm_key.pub")
+    now=$(date +%s)
 
     echo "instance-id: opencode-vm" > "$tmpdir/meta-data"
+
+    # Platform layer: set the epoch clock early, mask absent-hardware daemons (see Provisioning and Guest attack surface in docs/guest.md).
+    # bootcmd not runcmd: a vendor-data runcmd loses to user-data's in cloud-init's merge.
+    cat > "$tmpdir/vendor-data" <<VENDOR
+#cloud-config
+bootcmd:
+  - sh -c '[ "\$(date +%s)" -lt $now ] && date -s @$now || true'
+  - [ systemctl, mask, ModemManager.service, multipathd.service ]
+VENDOR
     cat > "$tmpdir/user-data" <<CLOUD
 #cloud-config
 users:
@@ -114,11 +151,15 @@ CLOUD
     http_pid=$!
 
     echo "Provisioning VM (a few minutes)..."
-    "$OC_QEMU" "${OC_QEMU_ARGS[@]}" -m "$OC_RAM" -smp "$OC_CPUS" \
-        -drive "file=$OC_IMG,format=qcow2,if=virtio" \
-        -smbios "type=1,serial=ds=nocloud-net;s=http://10.0.2.2:${port}/" \
-        -device virtio-net-pci,netdev=net0 -netdev user,id=net0 \
-        -nographic || true
+    # seed URL on the kernel cmdline (microvm has no SMBIOS)
+    "$OC_QEMU" "${OC_SANDBOX[@]+"${OC_SANDBOX[@]}"}" "${OC_MACHINE[@]}" "${OC_ACCEL[@]}" -m "$OC_RAM" -smp "$OC_CPUS" \
+        -kernel "$OC_KERNEL" -initrd "$OC_INITRD" \
+        -append "$OC_APPEND ds=nocloud-net;s=http://10.0.2.2:${port}/" \
+        -drive "file=$OC_IMG,format=qcow2,if=none,id=disk" \
+        -device "virtio-blk-$OC_VIRTIO_TRANSPORT,drive=disk" \
+        -device "virtio-net-$OC_VIRTIO_TRANSPORT,netdev=net0" -netdev user,id=net0 \
+        -nographic || qemu_status=$?  # $? is the last command's exit code: clean poweroff is 0, non-zero means QEMU failed
+    (( qemu_status == 0 )) || { echo "Build VM exited abnormally (status $qemu_status), see QEMU output above." >&2; exit "$qemu_status"; }
     echo "Done, $OC_IMG ready."
 }
 
@@ -225,32 +266,40 @@ JSONC
 
     oc_port=$(python3 -c "import socket; s=socket.socket(); s.bind(('',0)); print(s.getsockname()[1]); s.close()")
 
-    local fs=(-virtfs "local,path=$PWD,mount_tag=work,security_model=mapped-xattr,id=fs-work")
+    # explicit fsdev+device so the transport follows the board (-virtfs is PCI-only)
+    local fs=(-fsdev "local,id=fs-work,path=$PWD,security_model=mapped-xattr"
+              -device "virtio-9p-$OC_VIRTIO_TRANSPORT,fsdev=fs-work,mount_tag=work")
     local i=0
     for share in "${OC_SHARES[@]}"; do
         IFS=':' read -r hp gp tag <<< "$share"
         [[ -d "$hp" ]] || mkdir -p "$hp"
-        fs+=(-virtfs "local,path=$hp,mount_tag=$tag,security_model=mapped-xattr,id=fs$i")
+        fs+=(-fsdev "local,id=fs$i,path=$hp,security_model=mapped-xattr"
+             -device "virtio-9p-$OC_VIRTIO_TRANSPORT,fsdev=fs$i,mount_tag=$tag")
         ((++i))
     done
 
-    local pf; pf=$(mktemp)
-    "$OC_QEMU" "${OC_QEMU_ARGS[@]}" -m "$OC_RAM" -smp "$OC_CPUS" -snapshot \
-        -drive "file=$OC_IMG,format=qcow2,if=virtio" \
-        -device virtio-net-pci,netdev=net0 \
+    # backgrounded by the shell, not -daemonize, which forks under spawn=deny (see "What the seccomp filter blocks" in docs/qemu-machines-and-boot.md)
+    local qemu_log; qemu_log=$(mktemp)
+    "$OC_QEMU" "${OC_SANDBOX[@]+"${OC_SANDBOX[@]}"}" "${OC_MACHINE[@]}" "${OC_ACCEL[@]}" -m "$OC_RAM" -smp "$OC_CPUS" -snapshot \
+        -kernel "$OC_KERNEL" -initrd "$OC_INITRD" -append "$OC_APPEND" \
+        -drive "file=$OC_IMG,format=qcow2,if=none,id=disk" \
+        -device "virtio-blk-$OC_VIRTIO_TRANSPORT,drive=disk" \
+        -device "virtio-net-$OC_VIRTIO_TRANSPORT,netdev=net0" \
         -netdev "user,id=net0,hostfwd=tcp::${oc_port}-:22" \
-        -display none -serial none -daemonize \
-        -pidfile "$pf" -device virtio-balloon "${fs[@]}"
+        -display none -serial none \
+        -device "virtio-balloon-$OC_VIRTIO_TRANSPORT" "${fs[@]}" &>"$qemu_log" &
+    local qemu_pid=$!  # $! is the PID of the last backgrounded command, here the QEMU above
 
-    printf "%s\t%s\t%s\n" "$(cat "$pf")" "$oc_port" "$PWD" > "$sf"
-    rm -f "$pf"
+    printf "%s\t%s\t%s\n" "$qemu_pid" "$oc_port" "$PWD" > "$sf"
 
     trap 'oc_reset_term; oc_stop "'"$sf"'"' EXIT
 
     printf "Starting VM [$id]"
     until oc_ssh -o ConnectTimeout=1 -o BatchMode=yes "$OC_USER@localhost" true 2>/dev/null; do
+        kill -0 "$qemu_pid" 2>/dev/null || { echo; echo "QEMU exited before SSH was reachable:" >&2; cat "$qemu_log" >&2; rm -f "$qemu_log"; exit 1; }
         printf "."; sleep 1
     done
+    rm -f "$qemu_log"
     echo " ready"
 
     oc_ssh "$OC_USER@localhost" \
@@ -265,7 +314,7 @@ JSONC
     oc_stop "$sf"
 }
 
-for _cmd in "$OC_QEMU" qemu-img ssh ssh-keygen python3 curl; do
+for _cmd in "$OC_QEMU" qemu-img ssh ssh-keygen python3 curl shasum; do
     command -v "$_cmd" &>/dev/null || { echo "Missing required tool: $_cmd" >&2; exit 1; }
 done
 

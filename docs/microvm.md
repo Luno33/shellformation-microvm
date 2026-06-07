@@ -22,7 +22,7 @@ VMM overhead is the memory the VMM process itself consumes on the host, excludin
 | ✅ | libkrun | Single-digit MB | Sub-second | No | **Yes** | Rust | Yes | **Yes** (Hypervisor.framework) |
 | ❌ | crosvm | No published number | No published number | Yes | **Yes** | Rust | Yes | Partial |
 | ✅ | QEMU microvm | ~15-30 MB | ~300-400 ms | Yes | Limited documentation | C | Yes | Yes (HVF) |
-| ✅ | Full QEMU (current) | ~150 MB | 10-30 seconds | Yes | Yes | C | Yes | Yes (HVF) |
+| ✅ | Full QEMU (current) | ~150 MB | ~5 seconds | Yes | Yes | C | Yes | Yes (HVF) |
 
 **Firecracker is ruled out.** No filesystem sharing by design.
 

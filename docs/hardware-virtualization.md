@@ -49,7 +49,7 @@ Virtualization runs only guests of the host CPU's architecture. Apple Silicon ru
 
 ### Nested Virtualization
 
-Running a hypervisor inside a guest needs explicit hardware support. On Apple Silicon it exists only on M3 and later; M1 and M2 cannot. So a VMM on the host (one layer) works on any M-chip, but a VMM inside another VM (such as Podman's krun runtime inside the macOS podman machine) needs M3+. Container nesting (Docker-in-Docker) is unrelated: it shares the guest kernel, uses no second hypervisor, and runs fine on M1.
+Running a hypervisor inside a guest needs explicit hardware support. On Apple Silicon it exists only on M3 and later; M1 and M2 cannot. So a VMM on the host (one layer) works on any M-chip, but a VMM inside another VM (such as Podman's krun runtime inside the macOS podman machine) needs M3+. Container nesting is unrelated and runs on any M-chip: a container engine inside a guest (Docker inside the VM, or Docker-in-Docker) shares the guest kernel and starts no second hypervisor, so it adds no nesting requirement. Only a hypervisor inside a guest needs M3+.
 
 ## What the VMM (Virtual Machine Monitor) Does
 

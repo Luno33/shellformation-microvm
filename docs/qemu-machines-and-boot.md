@@ -31,6 +31,21 @@ The microVM board is therefore `microvm` on x86_64 and a stripped `virt` on arm6
 
 Practical rule: **pin an explicit machine name** (e.g. `microvm`). Distros remap the bare `pc`/`q35` aliases and the default machine to their own revision (on a noble host the default is `pc-i440fx-noble-v2`).
 
+## How virtio devices attach: virtio-pci vs virtio-mmio
+
+A virtio device (virtio-net, virtio-blk) needs a **transport**: the mechanism by which the guest discovers the device and reaches its control registers. QEMU offers two.
+
+**virtio-pci.** The device appears on an emulated Peripheral Component Interconnect (PCI) bus. The guest finds it by enumerating the bus, reading each slot's identity and where its registers are mapped. It supports rich features like Message Signalled Interrupts and device hotplug, but it needs the whole PCI host bridge, the legacy machinery microVMs want gone.
+
+**virtio-mmio.** The device's registers sit at a fixed physical address with one interrupt, reached by ordinary memory reads and writes (Memory-Mapped Input Output). There is no bus to scan, so the guest must be told where each device lives. That comes from a device tree, from Advanced Configuration and Power Interface (ACPI) tables, or from the kernel command line (the `virtio_mmio.device=` entries QEMU can append for you).
+
+Which transport each board uses:
+
+- `microvm` has no PCI bus at all, so it mandates virtio-mmio. With ACPI on (its default) the guest discovers the mmio devices from ACPI tables and also gets a clean poweroff, so no manual command line entries are needed.
+- `virt` and the PC boards have PCI, and virtio-pci is the native, preferred transport there. So arm64 stays on virtio-pci.
+
+In QEMU device names the suffix is the transport: `virtio-net-pci` carries its own PCI transport, while `virtio-net-device` is the bare device that binds to whatever virtio bus the board provides (virtio-mmio on `microvm`).
+
 ## Firmware boot vs direct kernel boot
 
 The boot job is: get the kernel into memory and jump to it. Two ways.
@@ -46,6 +61,49 @@ The boot job is: get the kernel into memory and jump to it. Two ways.
 The CPU then executes the kernel immediately: no firmware, no bootloader, boot in milliseconds. The real root filesystem is the disk named by `root=`, mounted directly instead of found by a bootloader. The initramfs is not it. Direct kernel boot is what gives microVMs their millisecond boot on both architectures. The dedicated x86 `microvm` board strips even more on top.
 
 The initramfs lives in RAM only because the kernel has no disk access yet, not as a way to make the VM ephemeral. A guest can be built to run entirely from the initramfs with no root disk, but that is a separate filesystem choice, independent of how the kernel is booted.
+
+## Guest clock without firmware
+
+Skipping firmware also skips whoever used to set the clock. A guest gets wall-clock time from an emulated **real-time clock (RTC)** chip or a **paravirtual clock** (the host hands time over, for example `kvmclock` on x86), copied into system time by the kernel before userspace starts. That early step needs a source ready when it runs. On x86 the RTC driver is built in and `kvmclock` exists, so time is correct early. On arm64 `virt` the `PL031` RTC holds correct time but the generic kernel ships its driver as a loadable module that loads too late, and arm64 has no paravirtual clock. So the guest runs early boot at the epoch (1 January 1970) until **Network Time Protocol (NTP)** sync corrects it seconds later.
+
+Firmware boot hides this (the longer path leaves time for NTP), direct kernel boot does not. Anything needing correct time at first boot, a Transport Layer Security (TLS) handshake or signed package metadata, fails in that window. The fix belongs to the platform launching the guest: set the clock forward once, early, idempotently. With cloud-init the standard place is **vendor-data**, the platform layer, leaving user-data for the user (see [guest.md](guest.md)).
+
+## How QEMU runs on the host: privilege and the two boundaries
+
+QEMU is an ordinary userspace program, no root needed. The two things that look privileged are not, in a microVM:
+
+- **Reaching the hypervisor.** On Linux QEMU opens `/dev/kvm`, granted by `kvm` group membership, not root. On macOS the Hypervisor Framework is a userspace API gated by a code-signing entitlement.
+- **Networking.** Usermode networking ("SLIRP") is pure userspace and needs nothing. Only bridged or TAP networking needs privilege (`CAP_NET_ADMIN`, via the setuid `qemu-bridge-helper`), which a microVM avoids. Hence no password prompt.
+
+A guest sits behind **two boundaries**:
+
+- **Guest to virtual machine monitor**, the hardware virtualization boundary (see [hardware-virtualization.md](hardware-virtualization.md)). The guest physically cannot reach host memory or devices. This is the cage, identical on Linux Kernel-based Virtual Machine and macOS Hypervisor Framework.
+- **Virtual machine monitor to host.** QEMU is still an ordinary process. A device-emulation escape lands here, with whatever QEMU can reach. A seccomp (secure computing) filter narrows what it may ask of the host kernel.
+
+Boundary one is the isolation guarantee. Boundary two is defense in depth. Only boundary two differs by platform: seccomp is Linux-only, while macOS already confines the Hypervisor Framework process. The cage rests on boundary one, so the cross-platform guarantee holds.
+
+### What the seccomp filter blocks
+
+Seccomp is the Linux kernel facility that restricts which system calls a process may make. QEMU installs one on itself, exposed as four independent controls, each denying a class of syscalls. Strict denies all four (bare `-sandbox on` denies only `obsolete`). A feature needing the blocked integration relaxes its matching control, not the whole sandbox:
+
+| Control (deny) | Blocks | Relax it for |
+|---|---|---|
+| `obsolete` | old, superseded syscalls | nothing in normal use |
+| `spawn` | `fork`, `exec` | host-helper launches (bridge helper, builtin SMB, ifup/down scripts, exec migration) and `-daemonize` (QEMU forks to background itself) |
+| `elevateprivileges` | `set*uid`/`set*gid`, sets no-new-privileges | dropping to another user mid-process |
+| `resourcecontrol` | CPU affinity, scheduler priority | pinning virtual CPUs, setting guest priority |
+
+Our microVM needs none relaxed: usermode networking and unpinned virtual CPUs sidestep `spawn` and `resourcecontrol`, and 9p sharing is in-process (no fork). The one trap is `-daemonize`, whose fork runs after the filter installs and is killed, so background QEMU from the shell instead. The filter installs once at startup, fail-closed: a host that cannot install it gets a QEMU that exits rather than runs unprotected.
+
+## How the host shares files in: 9p vs virtiofs
+
+A share lets the guest read and write a host directory. QEMU offers two mechanisms, differing in where the file server runs.
+
+**9p (Plan 9 filesystem protocol).** The server is inside QEMU. The guest mounts a virtio-9p device and QEMU answers each request against the host directory. No extra process, no extra host binary, and it runs wherever QEMU runs, macOS included.
+
+**virtiofs.** The server is a separate host daemon, `virtiofsd`, reached over the vhost-user protocol. It is faster, but costs two things. It is a second host binary, so no longer "QEMU only". And because that daemon must reach the guest's requests, QEMU backs all guest RAM as shared memory the daemon can map, widening boundary two above: a separate host process now holds the whole guest's memory.
+
+virtiofs is a performance add-on. A self-contained runner wanting one trusted dependency and a narrow host boundary stays on 9p: no second daemon, no process mapping guest RAM, identical on Linux and macOS. virtiofsd is Linux-centric anyway (it leans on `memfd` and similar), so macOS is not an option there today.
 
 ## The serial console differs by architecture
 
