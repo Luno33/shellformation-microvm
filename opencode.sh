@@ -49,6 +49,9 @@ case "$OC_ARCH" in
         ;;
 esac
 
+# Strict seccomp filter, Linux only (see "What the seccomp filter blocks" in docs/qemu-machines-and-boot.md)
+OC_SANDBOX=()
+[[ "$(uname -s)" == "Linux" ]] && OC_SANDBOX=(-sandbox on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny)
 OC_IMG_BASE="https://cloud-images.ubuntu.com/noble/current"
 OC_IMG_URL="$OC_IMG_BASE/noble-server-cloudimg-$OC_ARCH_TAG.img"
 OC_KERNEL_URL="$OC_IMG_BASE/unpacked/noble-server-cloudimg-$OC_ARCH_TAG-vmlinuz-generic"
@@ -104,7 +107,7 @@ cmd_build() {
     cp "$src" "$OC_IMG"
     qemu-img resize "$OC_IMG" "$OC_DISK_SIZE" 2>/dev/null
 
-    local tmpdir key port http_pid="" now
+    local tmpdir key port http_pid="" now qemu_status=0
     tmpdir=$(mktemp -d)
     trap 'oc_reset_term; kill "${http_pid:-}" 2>/dev/null; wait "${http_pid:-}" 2>/dev/null || true; rm -rf "$tmpdir"' RETURN
     key=$(cat "$OC_DATA/vm_key.pub")
@@ -147,13 +150,14 @@ CLOUD
 
     echo "Provisioning VM (a few minutes)..."
     # seed URL on the kernel cmdline (microvm has no SMBIOS)
-    "$OC_QEMU" "${OC_MACHINE[@]}" "${OC_ACCEL[@]}" -m "$OC_RAM" -smp "$OC_CPUS" \
+    "$OC_QEMU" "${OC_SANDBOX[@]+"${OC_SANDBOX[@]}"}" "${OC_MACHINE[@]}" "${OC_ACCEL[@]}" -m "$OC_RAM" -smp "$OC_CPUS" \
         -kernel "$OC_KERNEL" -initrd "$OC_INITRD" \
         -append "$OC_APPEND ds=nocloud-net;s=http://10.0.2.2:${port}/" \
         -drive "file=$OC_IMG,format=qcow2,if=none,id=disk" \
         -device "virtio-blk-$OC_VIRTIO_TRANSPORT,drive=disk" \
         -device "virtio-net-$OC_VIRTIO_TRANSPORT,netdev=net0" -netdev user,id=net0 \
-        -nographic || true
+        -nographic || qemu_status=$?  # $? is the last command's exit code: clean poweroff is 0, non-zero means QEMU failed
+    (( qemu_status == 0 )) || { echo "Build VM exited abnormally (status $qemu_status), see QEMU output above." >&2; exit "$qemu_status"; }
     echo "Done, $OC_IMG ready."
 }
 
@@ -272,25 +276,28 @@ JSONC
         ((++i))
     done
 
-    local pf; pf=$(mktemp)
-    "$OC_QEMU" "${OC_MACHINE[@]}" "${OC_ACCEL[@]}" -m "$OC_RAM" -smp "$OC_CPUS" -snapshot \
+    # backgrounded by the shell, not -daemonize, which forks under spawn=deny (see "What the seccomp filter blocks" in docs/qemu-machines-and-boot.md)
+    local qemu_log; qemu_log=$(mktemp)
+    "$OC_QEMU" "${OC_SANDBOX[@]+"${OC_SANDBOX[@]}"}" "${OC_MACHINE[@]}" "${OC_ACCEL[@]}" -m "$OC_RAM" -smp "$OC_CPUS" -snapshot \
         -kernel "$OC_KERNEL" -initrd "$OC_INITRD" -append "$OC_APPEND" \
         -drive "file=$OC_IMG,format=qcow2,if=none,id=disk" \
         -device "virtio-blk-$OC_VIRTIO_TRANSPORT,drive=disk" \
         -device "virtio-net-$OC_VIRTIO_TRANSPORT,netdev=net0" \
         -netdev "user,id=net0,hostfwd=tcp::${oc_port}-:22" \
-        -display none -serial none -daemonize \
-        -pidfile "$pf" -device "virtio-balloon-$OC_VIRTIO_TRANSPORT" "${fs[@]}"
+        -display none -serial none \
+        -device "virtio-balloon-$OC_VIRTIO_TRANSPORT" "${fs[@]}" &>"$qemu_log" &
+    local qemu_pid=$!  # $! is the PID of the last backgrounded command, here the QEMU above
 
-    printf "%s\t%s\t%s\n" "$(cat "$pf")" "$oc_port" "$PWD" > "$sf"
-    rm -f "$pf"
+    printf "%s\t%s\t%s\n" "$qemu_pid" "$oc_port" "$PWD" > "$sf"
 
     trap 'oc_reset_term; oc_stop "'"$sf"'"' EXIT
 
     printf "Starting VM [$id]"
     until oc_ssh -o ConnectTimeout=1 -o BatchMode=yes "$OC_USER@localhost" true 2>/dev/null; do
+        kill -0 "$qemu_pid" 2>/dev/null || { echo; echo "QEMU exited before SSH was reachable:" >&2; cat "$qemu_log" >&2; rm -f "$qemu_log"; exit 1; }
         printf "."; sleep 1
     done
+    rm -f "$qemu_log"
     echo " ready"
 
     oc_ssh "$OC_USER@localhost" \

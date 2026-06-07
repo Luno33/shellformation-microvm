@@ -68,6 +68,33 @@ Skipping firmware also skips whoever used to set the clock. A guest gets wall-cl
 
 Firmware boot hides this (the longer path leaves time for NTP), direct kernel boot does not. Anything needing correct time at first boot, a Transport Layer Security (TLS) handshake or signed package metadata, fails in that window. The fix belongs to the platform launching the guest: set the clock forward once, early, idempotently. With cloud-init the standard place is **vendor-data**, the platform layer, leaving user-data for the user (see [guest-provisioning.md](guest-provisioning.md)).
 
+## How QEMU runs on the host: privilege and the two boundaries
+
+QEMU is an ordinary userspace program, no root needed. The two things that look privileged are not, in a microVM:
+
+- **Reaching the hypervisor.** On Linux QEMU opens `/dev/kvm`, granted by `kvm` group membership, not root. On macOS the Hypervisor Framework is a userspace API gated by a code-signing entitlement.
+- **Networking.** Usermode networking ("SLIRP") is pure userspace and needs nothing. Only bridged or TAP networking needs privilege (`CAP_NET_ADMIN`, via the setuid `qemu-bridge-helper`), which a microVM avoids. Hence no password prompt.
+
+A guest sits behind **two boundaries**:
+
+- **Guest to virtual machine monitor**, the hardware virtualization boundary (see [hardware-virtualization.md](hardware-virtualization.md)). The guest physically cannot reach host memory or devices. This is the cage, identical on Linux Kernel-based Virtual Machine and macOS Hypervisor Framework.
+- **Virtual machine monitor to host.** QEMU is still an ordinary process. A device-emulation escape lands here, with whatever QEMU can reach. A seccomp (secure computing) filter narrows what it may ask of the host kernel.
+
+Boundary one is the isolation guarantee. Boundary two is defense in depth. Only boundary two differs by platform: seccomp is Linux-only, while macOS already confines the Hypervisor Framework process. The cage rests on boundary one, so the cross-platform guarantee holds.
+
+### What the seccomp filter blocks
+
+Seccomp is the Linux kernel facility that restricts which system calls a process may make. QEMU installs one on itself, exposed as four independent controls, each denying a class of syscalls. Strict denies all four (bare `-sandbox on` denies only `obsolete`). A feature needing the blocked integration relaxes its matching control, not the whole sandbox:
+
+| Control (deny) | Blocks | Relax it for |
+|---|---|---|
+| `obsolete` | old, superseded syscalls | nothing in normal use |
+| `spawn` | `fork`, `exec` | host-helper launches (bridge helper, builtin SMB, ifup/down scripts, exec migration) and `-daemonize` (QEMU forks to background itself) |
+| `elevateprivileges` | `set*uid`/`set*gid`, sets no-new-privileges | dropping to another user mid-process |
+| `resourcecontrol` | CPU affinity, scheduler priority | pinning virtual CPUs, setting guest priority |
+
+Our microVM needs none relaxed: usermode networking and unpinned virtual CPUs sidestep `spawn` and `resourcecontrol`, and 9p sharing is in-process (no fork). The one trap is `-daemonize`, whose fork runs after the filter installs and is killed, so background QEMU from the shell instead. The filter installs once at startup, fail-closed: a host that cannot install it gets a QEMU that exits rather than runs unprotected.
+
 ## The serial console differs by architecture
 
 A microVM has no screen, so the kernel prints boot messages and the shell to a serial port. `console=` in the kernel command line names that port, and the name differs by board: `console=ttyS0` on x86, `console=ttyAMA0` on the arm64 `virt` board. Name the wrong one and the screen stays blank even though the guest booted.
