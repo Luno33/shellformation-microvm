@@ -62,6 +62,12 @@ The CPU then executes the kernel immediately: no firmware, no bootloader, boot i
 
 The initramfs lives in RAM only because the kernel has no disk access yet, not as a way to make the VM ephemeral. A guest can be built to run entirely from the initramfs with no root disk, but that is a separate filesystem choice, independent of how the kernel is booted.
 
+## Guest clock without firmware
+
+Skipping firmware also skips whoever used to set the clock. A guest gets wall-clock time from an emulated **real-time clock (RTC)** chip or a **paravirtual clock** (the host hands time over, for example `kvmclock` on x86), copied into system time by the kernel before userspace starts. That early step needs a source ready when it runs. On x86 the RTC driver is built in and `kvmclock` exists, so time is correct early. On arm64 `virt` the `PL031` RTC holds correct time but the generic kernel ships its driver as a loadable module that loads too late, and arm64 has no paravirtual clock. So the guest runs early boot at the epoch (1 January 1970) until **Network Time Protocol (NTP)** sync corrects it seconds later.
+
+Firmware boot hides this (the longer path leaves time for NTP), direct kernel boot does not. Anything needing correct time at first boot, a Transport Layer Security (TLS) handshake or signed package metadata, fails in that window. The fix belongs to the platform launching the guest: set the clock forward once, early, idempotently. With cloud-init the standard place is **vendor-data**, the platform layer, leaving user-data for the user (see [guest-provisioning.md](guest-provisioning.md)).
+
 ## The serial console differs by architecture
 
 A microVM has no screen, so the kernel prints boot messages and the shell to a serial port. `console=` in the kernel command line names that port, and the name differs by board: `console=ttyS0` on x86, `console=ttyAMA0` on the arm64 `virt` board. Name the wrong one and the screen stays blank even though the guest booted.

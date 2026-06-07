@@ -104,12 +104,20 @@ cmd_build() {
     cp "$src" "$OC_IMG"
     qemu-img resize "$OC_IMG" "$OC_DISK_SIZE" 2>/dev/null
 
-    local tmpdir key port http_pid=""
+    local tmpdir key port http_pid="" now
     tmpdir=$(mktemp -d)
     trap 'oc_reset_term; kill "${http_pid:-}" 2>/dev/null; wait "${http_pid:-}" 2>/dev/null || true; rm -rf "$tmpdir"' RETURN
     key=$(cat "$OC_DATA/vm_key.pub")
+    now=$(date +%s)
 
     echo "instance-id: opencode-vm" > "$tmpdir/meta-data"
+
+    # Platform layer fixes the early-boot epoch clock (see "Guest clock without firmware" in docs/qemu-machines-and-boot.md)
+    cat > "$tmpdir/vendor-data" <<VENDOR
+#cloud-config
+bootcmd:
+  - sh -c '[ "\$(date +%s)" -lt $now ] && date -s @$now || true'
+VENDOR
     cat > "$tmpdir/user-data" <<CLOUD
 #cloud-config
 users:

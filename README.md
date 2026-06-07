@@ -1,13 +1,17 @@
 # OpenCode VM
 
-Ephemeral QEMU VM for [OpenCode](https://opencode.ai) CLI. Boots in snapshot mode so all disk changes are discarded on shutdown. Your project directory is mounted read-write via 9p.
+A security-first isolated shell runner built on QEMU as its only dependency. It boots any workload (today the [OpenCode](https://opencode.ai) CLI) in an ephemeral virtual machine with its own kernel: disk changes are discarded on shutdown, and your project directory is mounted read-write via 9p.
+
+Each workload gets one VM booted directly on the host hypervisor, so there is no nesting and nothing runs when idle. This is a deliberate alternative to runtimes like [krun and Kata](docs/container-vm-runtimes.md), which on macOS run a microVM inside an always-on Linux machine.
 
 ## Prerequisites
 
 | Platform | Install |
 |----------|---------|
-| Linux | `sudo apt install qemu-system-x86 qemu-utils` |
-| macOS | `brew install qemu` |
+| Linux (x86_64) | `sudo apt install qemu-system-x86 qemu-utils` |
+| macOS (Apple Silicon) | `brew install qemu` |
+
+QEMU is the main dependency, also required, normally already present: `python3`, `curl`, `openssh-client`.
 
 ## Setup
 
