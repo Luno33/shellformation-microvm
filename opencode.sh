@@ -115,11 +115,13 @@ cmd_build() {
 
     echo "instance-id: opencode-vm" > "$tmpdir/meta-data"
 
-    # Platform layer fixes the early-boot epoch clock (see "Guest clock without firmware" in docs/qemu-machines-and-boot.md)
+    # Platform layer: set the epoch clock early, mask absent-hardware daemons (see Provisioning and Guest attack surface in docs/guest.md).
+    # bootcmd not runcmd: a vendor-data runcmd loses to user-data's in cloud-init's merge.
     cat > "$tmpdir/vendor-data" <<VENDOR
 #cloud-config
 bootcmd:
   - sh -c '[ "\$(date +%s)" -lt $now ] && date -s @$now || true'
+  - [ systemctl, mask, ModemManager.service, multipathd.service ]
 VENDOR
     cat > "$tmpdir/user-data" <<CLOUD
 #cloud-config
