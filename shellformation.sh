@@ -1,0 +1,401 @@
+#!/usr/bin/env bash
+# Usage: shellformation [build|images|rmi|run|list|ps|stop|ssh|--help]
+# Add the directory containing this script to your $PATH.
+
+set -euo pipefail
+
+SHELLFORMATION_DATA="${SHELLFORMATION_DATA:-$HOME/.shellformation}"
+SHELLFORMATION_RAM="${SHELLFORMATION_RAM:-2G}"
+SHELLFORMATION_CPUS="${SHELLFORMATION_CPUS:-2}"
+guest_user="dev"
+SHELLFORMATION_DISK_SIZE="${SHELLFORMATION_DISK_SIZE:-10G}"
+images_dir="$SHELLFORMATION_DATA/images"
+instances_dir="$SHELLFORMATION_DATA/instances"
+
+arch="$(uname -m)"
+case "$arch" in
+    x86_64|amd64)
+        qemu_bin="qemu-system-x86_64"
+        architecture_tag="amd64"
+        console="ttyS0"
+        acceleration=(-cpu host)
+        [[ -e /dev/kvm ]] && acceleration+=(-enable-kvm)
+        machine=(-machine microvm,rtc=on)  # rtc=on: correct clock at build
+        virtio_transport="device"  # virtio-mmio: microvm has no PCI
+        ;;
+    aarch64|arm64)
+        qemu_bin="qemu-system-aarch64"
+        architecture_tag="arm64"
+        console="ttyAMA0"
+        machine=(-machine virt)  # virtio-pci is virt's native transport
+        virtio_transport="pci"  # virtio-pci transport
+        if [[ "$(uname -s)" == "Darwin" ]]; then
+            acceleration=(-accel hvf -cpu host)
+        elif [[ -e /dev/kvm ]]; then
+            acceleration=(-enable-kvm -cpu host)
+        else
+            acceleration=(-accel tcg -cpu cortex-a72)
+        fi
+        ;;
+    *)
+        echo "Unsupported architecture: $arch" >&2
+        exit 1
+        ;;
+esac
+
+# Strict seccomp filter, Linux only (see "What the seccomp filter blocks" in docs/qemu-machines-and-boot.md)
+sandbox=()
+[[ "$(uname -s)" == "Linux" ]] && sandbox=(-sandbox on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny)
+img_base="https://cloud-images.ubuntu.com/noble/current"
+img_url="$img_base/noble-server-cloudimg-$architecture_tag.img"
+kernel_url="$img_base/unpacked/noble-server-cloudimg-$architecture_tag-vmlinuz-generic"
+initrd_url="$img_base/unpacked/noble-server-cloudimg-$architecture_tag-initrd-generic"
+sums_url="$img_base/SHA256SUMS"                    # covers the .img
+unpacked_sums_url="$img_base/unpacked/SHA256SUMS"  # covers kernel and initrd
+kernel_path="$images_dir/${kernel_url##*/}"
+initrd_path="$images_dir/${initrd_url##*/}"
+kernel_append="root=LABEL=cloudimg-rootfs ro console=$console"
+
+reset_term() { reset 2>/dev/null || true; }
+
+fetch_verified() {
+    local url="$1" dest="$2" sums="$3" name expected actual attempt
+    name="$(basename "$dest")"
+    expected="$(curl -fsSL "$sums" | awk -v n="$name" '$2 == n || $2 == "*"n {print $1; exit}')"
+    [[ -n "$expected" ]] || { echo "No checksum published for $name" >&2; exit 1; }
+    for attempt in 1 2; do
+        [[ -f "$dest" ]] || curl -fL -o "$dest" --progress-bar "$url"
+        actual="$(shasum -a 256 "$dest" | awk '{print $1}')"
+        [[ "$expected" == "$actual" ]] && return 0
+        echo "Checksum mismatch for $name (corrupt download), removing" >&2
+        rm -f "$dest"
+    done
+    echo "Checksum mismatch for $name persisted after a retry, likely a network problem: run 'shellformation build' again" >&2
+    exit 1
+}
+
+tag_from_config() {  # default tag: opencode.cloud-init.yaml -> opencode
+    [[ "$1" == *.cloud-init.yaml ]] || { echo "Cloud-init file must be named *.cloud-init.yaml" >&2; exit 1; }
+    basename "$1" .cloud-init.yaml
+}
+
+validate_tag() { [[ "$1" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "Bad image name: $1" >&2; exit 1; }; }
+
+ssh_guest() {
+    ssh -p "$guest_port" -i "$SHELLFORMATION_DATA/vm_key" \
+        -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
+        -o "SetEnv TERM=xterm-256color" \
+        "$@"
+}
+
+stop_instance() {
+    local f="$1" name pid port dir
+    name="$(basename "$f" .state)"
+    IFS=$'\t' read -r pid port dir < "$f" 2>/dev/null || { rm -f "$f"; echo "Cleaned stale $name"; return; }
+    if ! kill -0 "$pid" 2>/dev/null; then rm -f "$f"; echo "Cleaned stale $name (pid $pid gone)"; return; fi
+    kill "$pid" 2>/dev/null || { rm -f "$f"; echo "Error stopping $name (signal failed)" >&2; return 1; }
+    printf "Stopping %s" "$name"
+    local i=0; while kill -0 "$pid" 2>/dev/null && (( ++i < 30 )); do printf "."; sleep 1; done
+    kill -0 "$pid" 2>/dev/null && kill -9 "$pid" 2>/dev/null
+    rm -f "$f"; echo " done"
+}
+
+cmd_build() {
+    local user_config="" tag=""
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            -f|--file) [[ -n "${2:-}" ]] || { echo "Option $1 needs a file path" >&2; exit 1; }; user_config="$2"; shift 2 ;;
+            -t|--tag)  [[ -n "${2:-}" ]] || { echo "Option $1 needs a name" >&2; exit 1; }; tag="$2"; shift 2 ;;
+            *) echo "Unknown build argument: $1" >&2; exit 1 ;;
+        esac
+    done
+    [[ -n "$user_config" ]] || { echo "Usage: shellformation build -f <name>.cloud-init.yaml [-t <image>]" >&2; exit 1; }
+    [[ -f "$user_config" ]] || { echo "No such file: $user_config" >&2; exit 1; }
+    tag="${tag:-$(tag_from_config "$user_config")}"  # tag_from_config also enforces the *.cloud-init.yaml naming
+    validate_tag "$tag"
+
+    mkdir -p "$images_dir"
+    local img="$images_dir/$tag.qcow2"
+    local log="$images_dir/$tag.build.log"
+    local src="$images_dir/${img_url##*/}"
+    [[ -f "$img" ]] && { echo "$img exists, 'shellformation rmi $tag' to rebuild."; exit 1; }
+    [[ -f "$SHELLFORMATION_DATA/vm_key" ]] || ssh-keygen -t ed25519 -f "$SHELLFORMATION_DATA/vm_key" -N "" -C "shellformation" -q
+
+    echo "Fetching and verifying boot artifacts..."
+    fetch_verified "$img_url" "$src" "$sums_url"
+    fetch_verified "$kernel_url" "$kernel_path" "$unpacked_sums_url"
+    fetch_verified "$initrd_url" "$initrd_path" "$unpacked_sums_url"
+
+    cp "$src" "$img"
+    qemu-img resize "$img" "$SHELLFORMATION_DISK_SIZE" 2>/dev/null
+
+    local tmpdir key port http_pid="" now qemu_status=0
+    tmpdir=$(mktemp -d)
+    trap 'reset_term; kill "${http_pid:-}" 2>/dev/null; wait "${http_pid:-}" 2>/dev/null || true; rm -rf "$tmpdir"' RETURN
+    key=$(cat "$SHELLFORMATION_DATA/vm_key.pub")
+    now=$(date +%s)
+
+    echo "instance-id: shellformation" > "$tmpdir/meta-data"
+
+    # see "Composing two configs" and "Provisioning" in docs/guest.md
+    {
+        cat <<BASE
+#cloud-config
+bootcmd:
+  - sh -c '[ "\$(date +%s)" -lt $now ] && date -s @$now || true'
+  - [ systemctl, mask, ModemManager.service, multipathd.service ]
+users:
+  - name: $guest_user
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    shell: /bin/bash
+    ssh_authorized_keys:
+      - $key
+# Run boots skip cloud-init, so this sets the clock from shellformation_now before NTP starts (docs/qemu-machines-and-boot.md)
+write_files:
+  - path: /etc/systemd/system/systemd-timesyncd.service.d/shellformation-clock.conf
+    content: |
+      [Service]
+      ExecStartPre=/bin/sh -c 'for a in \$\$(cat /proc/cmdline); do case \$\$a in shellformation_now=*) date -s "@\$\${a#shellformation_now=}";; esac; done'
+runcmd:
+BASE
+        printf '  - chown -R %s:%s /home/%s\n' "$guest_user" "$guest_user" "$guest_user"
+        cat <<'BASE'
+power_state:
+  mode: poweroff
+  condition: true
+BASE
+    } > "$tmpdir/base-data"
+
+    # see "Composing two configs" in docs/guest.md
+    local b="SHELLFORMATIONMIMEBOUNDARY"
+    # Each part reads its merge strategy from its own Merge-Type header, so both parts need one (docs/guest.md)
+    local merge_type="list(append)+dict(no_replace,recurse_array)+str()"
+    grep -qF -- "--$b" "$tmpdir/base-data" "$user_config" \
+        && { echo "Cloud-init file contains the reserved MIME boundary, cannot compose seed" >&2; exit 1; }
+    {
+        printf 'Content-Type: multipart/mixed; boundary="%s"\nMIME-Version: 1.0\n\n' "$b"
+        printf -- '--%s\nContent-Type: text/cloud-config\nMerge-Type: %s\n\n' "$b" "$merge_type"
+        cat "$tmpdir/base-data"
+        printf -- '\n--%s\nContent-Type: text/cloud-config\nMerge-Type: %s\n\n' "$b" "$merge_type"
+        cat "$user_config"
+        printf -- '\n--%s--\n' "$b"
+    } > "$tmpdir/user-data"
+
+    port=$(python3 -c "import socket; s=socket.socket(); s.bind(('',0)); print(s.getsockname()[1]); s.close()")
+    python3 -m http.server "$port" --directory "$tmpdir" --bind 0.0.0.0 &>/dev/null &
+    http_pid=$!
+
+    echo "Provisioning VM (a few minutes)..."
+    # seed URL on the kernel cmdline (microvm has no SMBIOS)
+    # ds=nocloud-net;s=<url> is the NoCloud seed URL, 10.0.2.2 is the host under QEMU user networking
+    local seed_arg="ds=nocloud-net;s=http://10.0.2.2:${port}/"
+    "$qemu_bin" "${sandbox[@]+"${sandbox[@]}"}" "${machine[@]}" "${acceleration[@]}" -m "$SHELLFORMATION_RAM" -smp "$SHELLFORMATION_CPUS" \
+        -kernel "$kernel_path" -initrd "$initrd_path" \
+        -append "$kernel_append $seed_arg" \
+        -drive "file=$img,format=qcow2,if=none,id=disk" \
+        -device "virtio-blk-$virtio_transport,drive=disk" \
+        -device "virtio-net-$virtio_transport,netdev=net0" -netdev user,id=net0 \
+        -nographic 2>&1 | tee "$log"  # tee: still shown live, kept on disk to check cloud-init's own outcome below
+    qemu_status="${PIPESTATUS[0]}"  # PIPESTATUS[0] is QEMU's exit code, not tee's: clean poweroff is 0, non-zero means QEMU failed
+    (( qemu_status == 0 )) || { echo "Build VM exited abnormally (status $qemu_status), see $log." >&2; exit "$qemu_status"; }
+    # QEMU exiting 0 only means our forced poweroff ran, not that provisioning inside the guest succeeded
+    # ModemManager has no modem to find on a microVM and always fails harmlessly, everything else is real
+    if grep -E '\[FAILED\]|Failed to (run|start) ' "$log" | grep -qv 'ModemManager\.service'; then
+        echo "Provisioning failed inside the guest, see $log for which step. $img was still written: inspect it with 'shellformation run $tag', or discard it with 'shellformation rmi $tag'." >&2
+        exit 1
+    fi
+    echo "Done, $img ready (tag: $tag)."
+}
+
+cmd_images() {  # ls -lh fields: perm links owner group size month day time/year name
+    printf "%-20s %-6s %s\n" NAME SIZE CREATED
+    (cd "$images_dir" 2>/dev/null && ls -lh -- *.qcow2 2>/dev/null) \
+        | awk '{printf "%-20s %-6s %s %s %s\n", substr($NF,1,length($NF)-6), $5, $6, $7, $8}'
+}
+
+cmd_rmi() {  # unconditional: run boots with -snapshot, a live instance keeps its own copy
+    [[ -f "$images_dir/${1:-}.qcow2" ]] || { echo "Unknown image: ${1:-}" >&2; exit 1; }
+    rm -v "$images_dir/$1.qcow2"
+    rm -vf "$images_dir/$1.build.log"
+}
+
+cmd_list() {
+    printf "%-14s %-7s %-6s %s\n" "INSTANCE" "PID" "PORT" "DIRECTORY"
+    for f in "$instances_dir"/*.state; do
+        [[ -f "$f" ]] || continue
+        IFS=$'\t' read -r pid port dir < "$f"
+        kill -0 "$pid" 2>/dev/null || { rm -f "$f"; continue; }
+        printf "%-14s %-7s %-6s %s\n" "$(basename "$f" .state)" "$pid" "$port" "$dir"
+    done
+}
+
+cmd_stop() {
+    if [[ "${1:-}" == "--all" ]]; then
+        for f in "$instances_dir"/*.state; do
+            [[ -f "$f" ]] || continue
+            stop_instance "$f"
+        done
+        return
+    fi
+    [[ -n "${1:-}" ]] || { echo "Usage: shellformation stop <instance-id|--all>" >&2; exit 1; }
+    local f="$instances_dir/${1}.state"
+    [[ -f "$f" ]] || { echo "Unknown instance: $1" >&2; exit 1; }
+    stop_instance "$f"
+}
+
+cmd_ssh() {
+    [[ -n "${1:-}" ]] || { echo "Usage: shellformation ssh <instance-id>" >&2; exit 1; }
+    local f="$instances_dir/${1}.state"
+    [[ -f "$f" ]] || { echo "Unknown instance: $1" >&2; exit 1; }
+    local pid guest_port dir
+    IFS=$'\t' read -r pid guest_port dir < "$f"
+    kill -0 "$pid" 2>/dev/null || { rm -f "$f"; echo "Instance $1 is not running" >&2; exit 1; }
+    shift
+    ssh_guest -tt "$guest_user@localhost" "$@"
+}
+
+cmd_run() {
+    [[ -n "${1:-}" ]] || { echo "Usage: shellformation run <image> [-v <host>:<guest>[:ro]]... [-e KEY=VALUE]... [cmd...]" >&2; exit 1; }
+    validate_tag "$1"
+    local img="$images_dir/$1.qcow2"
+    [[ -f "$img" ]] || { echo "Unknown image '$1', build it first: shellformation build -f <name>.cloud-init.yaml" >&2; exit 1; }
+    shift
+
+    local vols=() envs=()
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            -v|--volume) [[ -n "${2:-}" ]] || { echo "Option $1 needs <host>:<guest>[:ro]" >&2; exit 1; }; vols+=("$2"); shift 2 ;;
+            -e|--env) [[ -n "${2:-}" ]] || { echo "Option $1 needs KEY=VALUE" >&2; exit 1; }
+                [[ "$2" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || { echo "Bad $1 spec: $2 (need KEY=VALUE)" >&2; exit 1; }
+                envs+=("$2"); shift 2 ;;
+            --) shift; break ;;
+            *)  break ;;
+        esac
+    done
+
+    local id="$(od -An -tx1 -N4 /dev/urandom | tr -d ' \n')"
+    local state_file="$instances_dir/${id}.state"
+    mkdir -p "$instances_dir"
+
+    guest_port=$(python3 -c "import socket; s=socket.socket(); s.bind(('',0)); print(s.getsockname()[1]); s.close()")
+
+    # $PWD mounts at the identical path in the guest (see README's Shared directories)
+    # fsdev+device built explicitly so the transport follows the board (docs/qemu-machines-and-boot.md)
+    local share_arguments=(-fsdev "local,id=fs-work,path=$PWD,security_model=mapped-xattr"
+              -device "virtio-9p-$virtio_transport,fsdev=fs-work,mount_tag=work")
+    local mounts=("$PWD:$PWD:work:")
+
+    local index=0
+    for specification in "${vols[@]+"${vols[@]}"}"; do
+        local host_path guest_path read_only=""
+        IFS=':' read -r host_path guest_path read_only <<< "$specification"
+        [[ -n "$host_path" && -n "$guest_path" ]] || { echo "Bad -v spec: $specification (need <host>:<guest>[:ro])" >&2; exit 1; }
+        [[ "$read_only" == "ro" || -z "$read_only" ]] || { echo "Bad -v spec: $specification (only :ro is a valid third field)" >&2; exit 1; }
+        [[ -d "$host_path" ]] || mkdir -p "$host_path"
+        host_path="$(cd "$host_path" && pwd -P)"  # resolve to an absolute path, mapped-xattr needs one
+
+        local fsdev_options="local,id=fs$index,path=$host_path,security_model=mapped-xattr"
+        [[ "$read_only" == "ro" ]] && fsdev_options+=",readonly=on"  # deny writes at the host device, not just the guest mount
+        share_arguments+=(-fsdev "$fsdev_options"
+             -device "virtio-9p-$virtio_transport,fsdev=fs$index,mount_tag=vol$index")
+        mounts+=("$host_path:$guest_path:vol$index:$read_only")
+        ((++index))
+    done
+
+    # backgrounded with the shell's '&', not a QEMU-side fork, which the sandbox below denies (docs/qemu-machines-and-boot.md)
+    local qemu_log; qemu_log=$(mktemp)
+    "$qemu_bin" "${sandbox[@]+"${sandbox[@]}"}" "${machine[@]}" "${acceleration[@]}" -m "$SHELLFORMATION_RAM" -smp "$SHELLFORMATION_CPUS" -snapshot \
+        -kernel "$kernel_path" -initrd "$initrd_path" -append "$kernel_append shellformation_now=$(date +%s)" \
+        -drive "file=$img,format=qcow2,if=none,id=disk" \
+        -device "virtio-blk-$virtio_transport,drive=disk" \
+        -device "virtio-net-$virtio_transport,netdev=net0" \
+        -netdev "user,id=net0,hostfwd=tcp::${guest_port}-:22" \
+        -display none -serial none \
+        -device "virtio-balloon-$virtio_transport" "${share_arguments[@]}" &>"$qemu_log" &
+    local qemu_pid=$!  # $! is the PID of the last backgrounded command, here the QEMU above
+
+    printf "%s\t%s\t%s\n" "$qemu_pid" "$guest_port" "$PWD" > "$state_file"
+
+    trap 'reset_term; stop_instance "'"$state_file"'"' EXIT  # runs on any exit (success, error, or Ctrl-C) to guarantee cleanup
+
+    printf "Starting VM [$id]"
+    until ssh_guest -o ConnectTimeout=1 -o BatchMode=yes "$guest_user@localhost" true 2>/dev/null; do
+        kill -0 "$qemu_pid" 2>/dev/null || { echo; echo "QEMU exited before SSH was reachable:" >&2; cat "$qemu_log" >&2; rm -f "$qemu_log"; exit 1; }
+        printf "."; sleep 1
+    done
+    rm -f "$qemu_log"
+    echo " ready"
+
+    for m in "${mounts[@]}"; do
+        local gp tag ro mopt
+        IFS=':' read -r _ gp tag ro <<< "$m"
+        mopt="trans=virtio,version=9p2000.L"
+        [[ "$ro" == "ro" ]] && mopt+=",ro"
+        ssh_guest "$guest_user@localhost" "sudo mkdir -p '$gp' && (mountpoint -q '$gp' || sudo mount -t 9p -o $mopt '$tag' '$gp')"
+        [[ "$ro" == "ro" ]] || ssh_guest "$guest_user@localhost" "sudo chown $guest_user:$guest_user '$gp'"
+    done
+
+    local env_cmds=""
+    for e in "${envs[@]+"${envs[@]}"}"; do env_cmds+="export $(printf '%q' "$e"); "; done  # turns each -e KEY=VALUE into an export statement run before the guest command
+
+    if [[ $# -gt 0 ]]; then
+        ssh_guest -tt "$guest_user@localhost" "cd '$PWD'; ${env_cmds}exec$(printf ' %q' "$@")" || true
+    else
+        ssh_guest -tt "$guest_user@localhost" "cd '$PWD'; ${env_cmds}[ -x /etc/shellformation/entrypoint ] && exec /etc/shellformation/entrypoint || exec \${SHELL:-/bin/bash} -l" || true
+    fi
+
+    trap - EXIT  # clear the trap set above
+    reset_term
+    stop_instance "$state_file"
+}
+
+for _cmd in "$qemu_bin" qemu-img ssh ssh-keygen python3 curl shasum; do
+    command -v "$_cmd" &>/dev/null || { echo "Missing required tool: $_cmd" >&2; exit 1; }
+done
+
+case "${1:-}" in
+    --help|-h)
+        cat <<'EOF'
+Usage: shellformation [command]
+
+  run <image> [-v <host>:<guest>[:ro]]... [-e KEY=VALUE]... [cmd...]
+                Boot the named image's VM, mount $PWD at the same path in the
+                guest, run cmd if given, else the image's
+                /etc/shellformation/entrypoint, else a login shell. Destroys
+                the VM on exit. Each invocation gets its own isolated VM.
+                  -v, --volume <host>:<guest>[:ro]  Mount an extra host folder
+                                                    (repeatable, read-write
+                                                    unless suffixed :ro)
+                  -e, --env KEY=VALUE               Set an extra guest
+                                                    environment variable
+                                                    (repeatable)
+  build -f <name>.cloud-init.yaml [-t <image>]
+                Build a named image (tag defaults to the file's basename)
+                  -f, --file <name>.cloud-init.yaml  Cloud-init config to build from
+                  -t, --tag <image>                  Image name (default: file's basename)
+  images        List built images
+  rmi <image>   Remove a built image
+  list, ps      List running VM instances
+  ssh <id>      SSH into a running VM (use 'list' to find the id)
+  stop <id>     Stop a running VM (use 'list' to find the id)
+  stop --all    Stop all running VMs
+  --help        Show this help
+
+Environment variables:
+
+  SHELLFORMATION_RAM         Guest RAM, e.g. 4G (default: 2G)
+  SHELLFORMATION_CPUS        Guest vCPU count (default: 2)
+  SHELLFORMATION_DISK_SIZE   Guest disk size, set once at build time (default: 10G)
+  SHELLFORMATION_DATA        Where images, instances and the VM key live (default: ~/.shellformation)
+EOF
+        ;;
+    build)      shift; cmd_build "$@" ;;
+    images)     cmd_images ;;
+    rmi)        shift; cmd_rmi "$@" ;;
+    list|ps)    cmd_list ;;
+    ssh)        shift; cmd_ssh "$@" ;;
+    stop)       shift; cmd_stop "$@" ;;
+    run)        shift; cmd_run "$@" ;;
+    "")         echo "No command given. See --help." >&2; exit 1 ;;
+    *)          echo "Unknown command: $1. See --help." >&2; exit 1 ;;
+esac

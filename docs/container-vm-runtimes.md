@@ -63,7 +63,7 @@ Security tradeoff: the single-machine model gives strong macOS-host isolation bu
 
 ## Implications for This Project
 
-On Linux, krun or Kata could replace opencode-vm with a single command, giving per-container microVM isolation cheaply. There the custom tool's remaining value is what they omit: network egress filtering, credential management, and a security-first workflow.
+On Linux, krun or Kata could replace shellformation with a single command, giving per-container microVM isolation cheaply. There the custom tool's remaining value is what they omit: network egress filtering, credential management, and a security-first workflow.
 
 On Apple Silicon before M3 (M1, M2) the conclusion flips. Per-workload VM isolation requires each VM to run directly on the host through Hypervisor Framework, a single virtualization layer:
 

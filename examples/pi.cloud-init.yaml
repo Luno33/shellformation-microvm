@@ -1,0 +1,59 @@
+#cloud-config
+package_update: true
+packages: [curl, git, build-essential, openssh-server, qemu-guest-agent]
+write_files:
+  # baseUrl below uses QEMU's fixed host alias 10.0.2.2, see docs/qemu-machines-and-boot.md
+  - path: /home/dev/.pi/agent/models.json
+    content: |
+      {
+        "providers": {
+          "llama-cpp": {
+            "baseUrl": "http://10.0.2.2:8080/v1",
+            "api": "openai-completions",
+            "apiKey": "llama-cpp",
+            "models": [
+              { "id": "default", "name": "LLAMA SERVER" }
+            ]
+          }
+        }
+      }
+  - path: /home/dev/.pi/agent/settings.json
+    content: |
+      {
+        "defaultProvider": "llama-cpp",
+        "defaultModel": "default",
+        "defaultProjectTrust": "ask"
+      }
+  - path: /etc/shellformation/entrypoint
+    permissions: '0755'
+    content: |
+      #!/bin/sh
+      exec "$HOME/.local/bin/pi"
+  - path: /usr/local/sbin/install-pi.sh
+    permissions: '0755'
+    content: |
+      #!/bin/sh
+      # To update: change version= below and rerun
+      set -e
+      version=0.84.0
+      arch=$(uname -m)
+      case "$arch" in
+        x86_64) target=x64 ;;
+        aarch64) target=arm64 ;;
+        *) echo "Unsupported arch: $arch" >&2; exit 1 ;;
+      esac
+      filename="pi-linux-$target.tar.gz"
+      base="https://github.com/earendil-works/pi/releases/download/v${version}"
+      tmp=$(mktemp -d)
+      curl -fsSL -o "$tmp/$filename" "$base/$filename"
+      curl -fsSL -o "$tmp/SHA256SUMS" "$base/SHA256SUMS"
+      (cd "$tmp" && grep " $filename\$" SHA256SUMS | sha256sum -c -)
+      tar -xzf "$tmp/$filename" -C "$tmp"
+      rm -rf "$HOME/.local/share/pi-agent"
+      mkdir -p "$HOME/.local/share"
+      mv "$tmp/pi" "$HOME/.local/share/pi-agent"
+      mkdir -p "$HOME/.local/bin"
+      ln -sf "$HOME/.local/share/pi-agent/pi" "$HOME/.local/bin/pi"
+      rm -rf "$tmp"
+runcmd:
+  - su - dev -c /usr/local/sbin/install-pi.sh

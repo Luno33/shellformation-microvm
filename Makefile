@@ -1,20 +1,23 @@
-OC_DATA ?= $(HOME)/.opencode-config
-OC_IMAGES ?= $(OC_DATA)/images
+SHELLFORMATION_DATA ?= $(HOME)/.shellformation
+IMAGES_DIR ?= $(SHELLFORMATION_DATA)/images
 
-.PHONY: nuke nuke-images
+.PHONY: nuke nuke-images test
 
-nuke: ## Delete the opencode data folder in the home directory
-	@if [ -d "$(OC_DATA)" ]; then \
-		rm -rf "$(OC_DATA)"; \
-		echo "Removed $(OC_DATA)"; \
+nuke: ## Delete the shellformation data folder in the home directory
+	@if [ -d "$(SHELLFORMATION_DATA)" ]; then \
+		rm -rf "$(SHELLFORMATION_DATA)"; \
+		echo "Removed $(SHELLFORMATION_DATA)"; \
 	else \
-		echo "Nothing to remove: $(OC_DATA) does not exist"; \
+		echo "Nothing to remove: $(SHELLFORMATION_DATA) does not exist"; \
 	fi
 
 nuke-images: ## Delete only the images folder, keeping configs and the VM key
-	@if [ -d "$(OC_IMAGES)" ]; then \
-		rm -rf "$(OC_IMAGES)"; \
-		echo "Removed $(OC_IMAGES)"; \
+	@if [ -d "$(IMAGES_DIR)" ]; then \
+		rm -rf "$(IMAGES_DIR)"; \
+		echo "Removed $(IMAGES_DIR)"; \
 	else \
-		echo "Nothing to remove: $(OC_IMAGES) does not exist"; \
+		echo "Nothing to remove: $(IMAGES_DIR) does not exist"; \
 	fi
+
+test: ## Run the end-to-end release check (needs QEMU/KVM and network, several minutes)
+	@test/e2e.sh

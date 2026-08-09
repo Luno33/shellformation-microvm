@@ -1,0 +1,89 @@
+#cloud-config
+package_update: true
+packages: [curl, git, build-essential, openssh-server, qemu-guest-agent]
+write_files:
+  - path: /home/dev/.config/opencode/opencode.jsonc
+    content: |
+      {
+        "$schema": "https://opencode.ai/config.json",
+        "model": "llama-cpp/default",
+        "default_agent": "plan",
+        "share": "disabled",
+        "permission": {
+          "*": "ask",
+          "*.env": "deny",
+          "*.env.*": "deny",
+          "question": "allow"
+        },
+        "provider": {
+          "llama-cpp": {
+            "npm": "@ai-sdk/openai-compatible@3.0.25", // Pinned: opencode installs this npm ref unscripted but unverified
+            "name": "llama.cpp",
+            "options": {
+              // 10.0.2.2 is QEMU's fixed host alias, see docs/qemu-machines-and-boot.md
+              "baseURL": "http://10.0.2.2:8080/v1"
+            },
+            "models": {
+              "default": {
+                "name": "LLAMA SERVER"
+              }
+            }
+          }
+        }
+      }
+  - path: /home/dev/.config/opencode/tui.jsonc
+    content: |
+      {
+        "$schema": "https://opencode.ai/tui.json",
+        "theme": "opencode",
+        "keybinds": {
+          "leader": "ctrl+x"
+        },
+        "scroll_speed": 3,
+        "scroll_acceleration": {
+          "enabled": true
+        },
+        "diff_style": "auto",
+        "mouse": true
+      }
+  - path: /etc/shellformation/entrypoint
+    permissions: '0755'
+    content: |
+      #!/bin/sh
+      export OPENCODE_ENABLE_EXA=true  # Enables Exa websearch, disabled for custom providers by default
+      exec "$HOME/.opencode/bin/opencode"
+  - path: /usr/local/sbin/install-opencode.sh
+    permissions: '0755'
+    content: |
+      #!/bin/sh
+      # Pinned to v1.18.14; upstream publishes no checksum, so we verify our own
+      set -e
+      version=1.18.14
+      arch=$(uname -m)
+      case "$arch" in
+        x86_64) target=x64 ;;
+        aarch64) target=arm64 ;;
+        *) echo "Unsupported arch: $arch" >&2; exit 1 ;;
+      esac
+      if [ "$target" = x64 ] && ! grep -qwi avx2 /proc/cpuinfo; then
+        target=x64-baseline
+      fi
+      case "$target" in
+        x64) sha256=f23980ba2aebfbfa53948e55e213d3f2a53740fd7326553828e89ad27e970572 ;;
+        x64-baseline) sha256=b267501c7a7cb06cd759106fd97117faa09842404d3dbf05c23d48ffe5af214b ;;
+        arm64) sha256=27ede7aa2080002459d8c970a40016bbef49cd13bb467302777da67467f1602d ;;
+      esac
+      filename="opencode-linux-$target.tar.gz"
+      tmp=$(mktemp -d)
+      curl -fsSL -o "$tmp/$filename" "https://github.com/anomalyco/opencode/releases/download/v${version}/${filename}"
+      actual=$(sha256sum "$tmp/$filename" | awk '{print $1}')
+      echo "$filename sha256: $actual"
+      # On a version bump this fails once; copy the printed sha256 above into this script and rerun
+      [ "$actual" = "$sha256" ] || { echo "Checksum mismatch for $filename, expected $sha256" >&2; exit 1; }
+      tar -xzf "$tmp/$filename" -C "$tmp"
+      mkdir -p "$HOME/.opencode/bin"
+      mv "$tmp/opencode" "$HOME/.opencode/bin/opencode"
+      chmod 755 "$HOME/.opencode/bin/opencode"
+      rm -rf "$tmp"
+runcmd:
+  - su - dev -c /usr/local/sbin/install-opencode.sh

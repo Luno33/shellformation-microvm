@@ -16,6 +16,8 @@ Kernel and root filesystem are independent. That is why we can pair Ubuntu's pub
 
 The guest is configured on its first boot. The Ubuntu image ships cloud-init, a program that runs once on first boot and applies a configuration: create the user, install the Secure Shell (SSH) key, install packages, set up mounts. The configuration is built when the image is created, and the guest fetches it from a **datasource**.
 
+A cloud-config file must begin with the exact line `#cloud-config` (no space after the `#`). That is the magic header cloud-init requires to recognize the file. A space breaks recognition silently. See the [cloud-init format reference](https://docs.cloud-init.io/en/latest/explanation/format/cloud-config.html).
+
 We use the cloud-init **NoCloud** datasource. The only question is how NoCloud is handed the location of the configuration. It accepts three ways.
 
 1. **System Management Basic Input Output System (SMBIOS) serial number.** The firmware exposes descriptive tables about the machine. The seed Uniform Resource Locator (URL) is smuggled into the serial number field, and the guest reads it back through the Desktop Management Interface (DMI). This needs firmware to build the tables.
@@ -26,7 +28,23 @@ We use the **kernel command line** (option 2). The leanest board on x86_64, `mic
 
 All of this happens once, at build. The image is provisioned a single time and then reused, so what reaches later boots is only what a reboot does not erase. Anything written to the filesystem survives: a created user, an installed package, a masked service (a symlink on disk). It bakes into the image and never needs redoing. A runtime action survives nothing: setting the clock changes a live value that the next reboot resets, so to stay true it has to be reapplied on every boot.
 
-That is the split between cloud-init's two command hooks. **runcmd** runs late and once, which fits state that bakes in. **bootcmd** runs early and on every boot, which fits actions a reboot undoes, like correcting the clock on a firmware-less boot (see [qemu-machines-and-boot.md](qemu-machines-and-boot.md)).
+That is the split between cloud-init's two command hooks. **runcmd** runs late and once, which fits state that bakes in. **bootcmd** runs early, on every boot cloud-init runs on, which fits actions a reboot undoes, like correcting the clock on a firmware-less boot. cloud-init itself only runs once, at build, so bootcmd only fixes the build boot (see [qemu-machines-and-boot.md](qemu-machines-and-boot.md) for how run boots are fixed instead).
+
+## Composing two configs: the base and the user's
+
+Provisioning has two authors. The runner owns a mandatory base that sets up what every workload needs. The workload owns the rest: its packages, its setup commands. These are two separate cloud-config documents that have to become one.
+
+They cannot just be concatenated. Two documents that both define `runcmd` produce a duplicate key and one list is silently lost. cloud-init handles this when its input is a **MIME** (Multipurpose Internet Mail Extensions) document carrying several labelled parts: each part can carry a `Merge-Type` header declaring how it merges into what came before. cloud-init reads that header from each part on its own, a part with none falls back to replacing same-named keys outright instead of combining them, so the header has to be on every part, not just the first. With it on both, the user's command lists append to the base's, so user commands always run after the base's setup, and settings the base defines cannot be overridden by the user.
+
+The user writes plain, standard cloud-init and never sees the envelope.
+
+## Share mounting
+
+A share is a host folder made reachable inside the guest over 9p (see the 9p section in [qemu-machines-and-boot.md](qemu-machines-and-boot.md)). It still needs mounting once inside, and there are two ways to do that: write it into `/etc/fstab`, the file that lists what to mount at boot, so it mounts itself, or run a mount command after the guest is already up.
+
+fstab does not work here. A network filesystem entry is marked `_netdev`, a flag meaning "this needs the network, wait for it", so the boot process delays mounting it until networking is ready. A 9p share is not a network filesystem, it is a local virtual device already present at boot, nothing to wait for, but an fstab entry for it commonly carries `_netdev` anyway and gets delayed the same way. On a fast-booting microVM that later point in boot can arrive before the guest's own network is even configured, so the mount fails outright. Marking the entry `nofail` (skip it and keep booting if the mount fails) only hides that failure instead of preventing it.
+
+So shares are not written into fstab. cloud-init only creates the empty folder to mount into, at build time. Once the guest answers SSH, the run script mounts each share itself, one plain `mount` command per share, skipped if it is already mounted. Explicit and synchronous, immune to the race that fstab loses.
 
 ## Which kernel, and why we do not shrink it
 

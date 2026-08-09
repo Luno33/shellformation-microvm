@@ -66,14 +66,14 @@ The initramfs lives in RAM only because the kernel has no disk access yet, not a
 
 Skipping firmware also skips whoever used to set the clock. A guest gets wall-clock time from an emulated **real-time clock (RTC)** chip or a **paravirtual clock** (the host hands time over, for example `kvmclock` on x86), copied into system time by the kernel before userspace starts. That early step needs a source ready when it runs. On x86 the RTC driver is built in and `kvmclock` exists, so time is correct early. On arm64 `virt` the `PL031` RTC holds correct time but the generic kernel ships its driver as a loadable module that loads too late, and arm64 has no paravirtual clock. So the guest runs early boot at the epoch (1 January 1970) until **Network Time Protocol (NTP)** sync corrects it seconds later.
 
-Firmware boot hides this (the longer path leaves time for NTP), direct kernel boot does not. Anything needing correct time at first boot, a Transport Layer Security (TLS) handshake or signed package metadata, fails in that window. The fix belongs to the platform launching the guest: set the clock forward once, early, idempotently. With cloud-init the standard place is **vendor-data**, the platform layer, leaving user-data for the user (see [guest.md](guest.md)).
+Firmware boot hides this (the longer path leaves time for NTP), direct kernel boot does not. Anything needing correct time at first boot, a Transport Layer Security (TLS) handshake or signed package metadata, fails in that window. cloud-init's **bootcmd** fix only covers the build boot (see [guest.md](guest.md)). Every run boot needs its own fix baked into the image at build time instead: a `systemd-timesyncd` drop-in that reads the real time from a kernel command line value (`shellformation_now`) and sets the clock before NTP starts.
 
 ## How QEMU runs on the host: privilege and the two boundaries
 
 QEMU is an ordinary userspace program, no root needed. The two things that look privileged are not, in a microVM:
 
 - **Reaching the hypervisor.** On Linux QEMU opens `/dev/kvm`, granted by `kvm` group membership, not root. On macOS the Hypervisor Framework is a userspace API gated by a code-signing entitlement.
-- **Networking.** Usermode networking ("SLIRP") is pure userspace and needs nothing. Only bridged or TAP networking needs privilege (`CAP_NET_ADMIN`, via the setuid `qemu-bridge-helper`), which a microVM avoids. Hence no password prompt.
+- **Networking.** Usermode networking ("SLIRP") is pure userspace and needs nothing. Only bridged or TAP networking needs privilege (`CAP_NET_ADMIN`, via the setuid `qemu-bridge-helper`), which a microVM avoids. Hence no password prompt. SLIRP also gives every guest the same fixed alias for the host, `10.0.2.2`. It is not the host's real network address, just a constant SLIRP defines, so a guest config can reference "the host" portably: a service listening on the host is reachable at `10.0.2.2:<port>` from inside the guest.
 
 A guest sits behind **two boundaries**:
 
@@ -104,6 +104,8 @@ A share lets the guest read and write a host directory. QEMU offers two mechanis
 **virtiofs.** The server is a separate host daemon, `virtiofsd`, reached over the vhost-user protocol. It is faster, but costs two things. It is a second host binary, so no longer "QEMU only". And because that daemon must reach the guest's requests, QEMU backs all guest RAM as shared memory the daemon can map, widening boundary two above: a separate host process now holds the whole guest's memory.
 
 virtiofs is a performance add-on. A self-contained runner wanting one trusted dependency and a narrow host boundary stays on 9p: no second daemon, no process mapping guest RAM, identical on Linux and macOS. virtiofsd is Linux-centric anyway (it leans on `memfd` and similar), so macOS is not an option there today.
+
+Setting up a share takes two QEMU pieces. `-fsdev` is the host side: which folder to expose and how. `-device` is the guest side: it attaches that folder to the guest over a specific transport. The device name carries the same transport suffix covered above, `virtio-9p-pci` on boards with a PCI bus, `virtio-9p-device` on `microvm`. Since this project runs on both boards, it builds the two pieces explicitly and picks the transport suffix that matches whichever board is running.
 
 ## The serial console differs by architecture
 

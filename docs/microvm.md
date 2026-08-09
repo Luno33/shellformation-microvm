@@ -21,14 +21,16 @@ VMM overhead is the memory the VMM process itself consumes on the host, excludin
 | ❌ | Cloud Hypervisor | ~30 MB | < 100 ms | No | **Yes** | Rust | Yes | No |
 | ✅ | libkrun | Single-digit MB | Sub-second | No | **Yes** | Rust | Yes | **Yes** (Hypervisor.framework) |
 | ❌ | crosvm | No published number | No published number | Yes | **Yes** | Rust | Yes | Partial |
-| ✅ | QEMU microvm | ~15-30 MB | ~300-400 ms | Yes | Limited documentation | C | Yes | Yes (HVF) |
-| ✅ | Full QEMU (current) | ~150 MB | ~5 seconds | Yes | Yes | C | Yes | Yes (HVF) |
+| ✅ | QEMU microvm (current) | ~15-30 MB | ~300-400 ms | Yes | Limited documentation | C | Yes | Yes (HVF) |
+| ✅ | Full QEMU | ~150 MB | ~5 seconds | Yes | Yes | C | Yes | Yes (HVF) |
+
+This project runs the microvm board on x86_64 and the equivalent virt board on arm64, since microvm exists only on x86_64 (see [qemu-machines-and-boot.md](qemu-machines-and-boot.md)).
 
 **Firecracker is ruled out.** No filesystem sharing by design.
 
 ### Minimum Guest RAM
 
-Firecracker enforces a minimum of 128 MB. A stripped-down Linux with BusyBox (a single ~2 MB binary that replaces hundreds of standard Linux tools like ls, cp, sh, grep) can boot in 64 MB on QEMU or Cloud Hypervisor. The current opencode-vm uses 2 GB because it runs a full Ubuntu.
+Firecracker enforces a minimum of 128 MB. A stripped-down Linux with BusyBox (a single ~2 MB binary that replaces hundreds of standard Linux tools like ls, cp, sh, grep) can boot in 64 MB on QEMU or Cloud Hypervisor. The current shellformation uses 2 GB because it runs a full Ubuntu.
 
 ## CPU and RAM Allocation
 

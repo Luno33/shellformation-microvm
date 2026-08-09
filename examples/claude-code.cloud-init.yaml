@@ -1,0 +1,41 @@
+#cloud-config
+package_update: true
+packages: [curl, git, build-essential, openssh-server, qemu-guest-agent, gnupg]
+write_files:
+  - path: /home/dev/.claude/settings.json
+    content: |
+      {
+        "env": {
+          "DISABLE_AUTOUPDATER": "1",
+          "DISABLE_TELEMETRY": "1",
+          "DISABLE_ERROR_REPORTING": "1"
+        }
+      }
+  - path: /etc/shellformation/entrypoint
+    permissions: '0755'
+    content: |
+      #!/bin/sh
+      exec "$HOME/.local/bin/claude"
+  - path: /usr/local/sbin/install-claude.sh
+    permissions: '0755'
+    content: |
+      #!/bin/sh
+      # To update: change version= below and rerun
+      set -e
+      version=2.1.223
+      fingerprint="31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE"
+      tmp=$(mktemp -d)
+      export GNUPGHOME="$tmp/gnupg"
+      mkdir -m 700 "$GNUPGHOME"
+      curl -fsSL https://downloads.claude.ai/keys/claude-code.asc | gpg --import
+      actual=$(gpg --with-colons --fingerprint security@anthropic.com | awk -F: '/^fpr:/ {print $10; exit}')
+      # On a key rotation this fails once; copy the printed fingerprint above into this script and rerun
+      [ "$actual" = "$fingerprint" ] || { echo "Unexpected signing key fingerprint: $actual" >&2; exit 1; }
+      repo="https://downloads.claude.ai/claude-code-releases"
+      curl -fsSL -o "$tmp/manifest.json" "$repo/$version/manifest.json"
+      curl -fsSL -o "$tmp/manifest.json.sig" "$repo/$version/manifest.json.sig"
+      gpg --verify "$tmp/manifest.json.sig" "$tmp/manifest.json"
+      curl -fsSL https://claude.ai/install.sh | bash -s "$version"
+      rm -rf "$tmp"
+runcmd:
+  - su - dev -c /usr/local/sbin/install-claude.sh
