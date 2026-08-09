@@ -3,6 +3,7 @@ package_update: true
 packages: [curl, git, build-essential, openssh-server, qemu-guest-agent]
 write_files:
   # baseUrl below uses QEMU's fixed host alias 10.0.2.2, see docs/qemu-machines-and-boot.md
+  # Start a llama.cpp server on the host first: llama-server -m model.gguf --host 0.0.0.0 --port 8080
   - path: /home/dev/.pi/agent/models.json
     content: |
       {

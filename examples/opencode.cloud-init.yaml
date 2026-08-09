@@ -21,6 +21,7 @@ write_files:
             "name": "llama.cpp",
             "options": {
               // 10.0.2.2 is QEMU's fixed host alias, see docs/qemu-machines-and-boot.md
+              // Start a llama.cpp server on the host first: llama-server -m model.gguf --host 0.0.0.0 --port 8080
               "baseURL": "http://10.0.2.2:8080/v1"
             },
             "models": {

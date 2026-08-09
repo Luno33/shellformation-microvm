@@ -1,4 +1,6 @@
-# Shellformation
+![ShellFormation](assets/logo/dist/logo-dark-banner-rounded.svg)
+
+# ShellFormation
 
 A security-first isolated shell runner built on QEMU as its main dependency. It boots any workload (examples ship for the [OpenCode](https://opencode.ai), [Pi](https://pi.dev), and [Claude Code](https://claude.com/claude-code) coding agents) in an ephemeral virtual machine with its own kernel: disk changes are discarded on shutdown, and your project directory is mounted read-write via 9p.
 
@@ -20,14 +22,6 @@ Add to your shell config (`~/.bashrc` or `~/.zshrc`):
 ```bash
 alias shellformation='/path/to/shellformation-microvm/shellformation.sh'
 ```
-
-The default config expects a local llama.cpp server. Start one with:
-
-```bash
-llama-server -m model.gguf --host 0.0.0.0 --port 8080
-```
-
-To use a different provider, edit `examples/opencode.cloud-init.yaml` and rebuild the image (see Rebuild below).
 
 ## Usage
 
