@@ -1,7 +1,7 @@
 SHELLFORMATION_DATA ?= $(HOME)/.shellformation
 IMAGES_DIR ?= $(SHELLFORMATION_DATA)/images
 
-.PHONY: nuke nuke-images test
+.PHONY: nuke nuke-images test icons
 
 nuke: ## Delete the shellformation data folder in the home directory
 	@if [ -d "$(SHELLFORMATION_DATA)" ]; then \
@@ -21,3 +21,6 @@ nuke-images: ## Delete only the images folder, keeping configs and the VM key
 
 test: ## Run the end-to-end release check (needs QEMU/KVM and network, several minutes)
 	@test/e2e.sh
+
+icons: ## Regenerate assets/logo/dist/*.svg from logo-dark.svg and logo-light.svg
+	@assets/logo/generate-icons.sh

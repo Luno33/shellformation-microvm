@@ -4,7 +4,16 @@
 
 A security-first isolated shell runner built on QEMU as its main dependency. It boots any workload (examples ship for the [OpenCode](https://opencode.ai), [Pi](https://pi.dev), and [Claude Code](https://claude.com/claude-code) coding agents) in an ephemeral virtual machine with its own kernel: disk changes are discarded on shutdown, and your project directory is mounted read-write via 9p.
 
-Each workload gets one VM booted directly on the host hypervisor, so there is no nesting and nothing runs when idle. This is a deliberate alternative to runtimes like [krun and Kata](docs/container-vm-runtimes.md), which on macOS run a microVM inside an always-on Linux machine.
+Each workload gets one VM booted directly on the host hypervisor, so there is no nesting and nothing runs when idle. This is a deliberate alternative to runtimes like [krun and Kata](docs/container-vm-runtimes.md), which on macOS run a microVM inside an always-on Linux machine, and to Apple's own `container`, which boots the same way but as an OCI container rather than a full VM.
+
+## Security model
+
+Each VM boots its own kernel, isolated from the host by hardware virtualization (KVM on Linux, Hypervisor Framework on macOS, see [hardware-virtualization.md](docs/hardware-virtualization.md)): a compromised guest cannot read host memory or processes.
+
+That isolation stops at the kernel boundary. Two things it does **not** cover:
+
+- **Network egress.** The guest has full, unfiltered outbound network access. Anything running inside it, including the workload itself, can reach the internet.
+- **Mounted directories.** Whatever you mount with `-v`, read-only or not, is fully readable (and writable, unless `:ro`) by whatever runs inside the guest. Never mount credentials, keys, or other secrets the workload doesn't need.
 
 ## Prerequisites
 
@@ -37,7 +46,7 @@ Then, from everywhere, `run` mounts whatever directory you're in:
 cd ~/Projects/my-app
 shellformation run <image>                              # boot the named image, mount $PWD at the same path, run its entrypoint, destroy on exit
 shellformation run <image> -v ~/datasets:/data          # also mount an extra host folder, read-write
-shellformation run <image> -v ~/.ssh:/home/dev/.ssh:ro  # :ro mounts read-only
+shellformation run <image> -v ~/notes:/notes:ro         # :ro mounts read-only
 shellformation run <image> -e MY_API_KEY=secret         # set an extra env var for this invocation
 shellformation run <image> ls -la                       # run an arbitrary command instead of the entrypoint
 shellformation build -f <name>.cloud-init.yaml [-t <image>]  # build a named image, tag defaults to the file's basename
@@ -50,10 +59,11 @@ shellformation stop --all                         # stop all VMs
 shellformation --help                             # show help
 ```
 
-For example, from the repo root, building and running the shipped OpenCode config:
+For example, building the shipped OpenCode config from the repo root, then running it against a scratch directory (`run` mounts `$PWD` read-write, see [Shared directories](#shared-directories) below, so point it at a workspace you're fine with an agent editing, not the repo itself):
 
 ```bash
 shellformation build -f examples/opencode.cloud-init.yaml
+mkdir -p /tmp/scratch && cd /tmp/scratch
 shellformation run opencode
 ```
 
@@ -85,6 +95,8 @@ Set extra environment variables for a single invocation with `-e`/`--env KEY=VAL
 
 Images, running-instance state, and the SSH key are kept in `~/.shellformation`. Override with `SHELLFORMATION_DATA=<path>` to use a different location, e.g. to isolate a test run from your everyday images.
 
+The SSH key is generated once and baked into every image at build time, then reused for every `run` of that image. Only the VM itself is ephemeral, the key that gets you into it is not.
+
 ## Rebuild
 
 Remove the image, then build it again:
@@ -101,6 +113,14 @@ make nuke          # delete ~/.shellformation entirely (images, instance state, 
 make nuke-images   # delete only the images folder, keeping configs and the VM key
 make test          # run the end-to-end release check, isolated from ~/.shellformation
 ```
+
+## Further reading
+
+- [container-vm-runtimes.md](docs/container-vm-runtimes.md): microVMs versus container runtimes like Podman/krun, Kata, and Apple's own `container`
+- [hardware-virtualization.md](docs/hardware-virtualization.md): how hardware virtualization and nested virtualization work
+- [microvm.md](docs/microvm.md): the microVM technologies available and why this project picked its stack
+- [qemu-machines-and-boot.md](docs/qemu-machines-and-boot.md): QEMU machine types, virtio transports, and firmware versus direct kernel boot
+- [guest.md](docs/guest.md): what the guest VM is made of and how cloud-init provisions it
 
 ## Disclaimer
 

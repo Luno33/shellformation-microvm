@@ -44,7 +44,7 @@ A share is a host folder made reachable inside the guest over 9p (see the 9p sec
 
 fstab does not work here. A network filesystem entry is marked `_netdev`, a flag meaning "this needs the network, wait for it", so the boot process delays mounting it until networking is ready. A 9p share is not a network filesystem, it is a local virtual device already present at boot, nothing to wait for, but an fstab entry for it commonly carries `_netdev` anyway and gets delayed the same way. On a fast-booting microVM that later point in boot can arrive before the guest's own network is even configured, so the mount fails outright. Marking the entry `nofail` (skip it and keep booting if the mount fails) only hides that failure instead of preventing it.
 
-So shares are not written into fstab. cloud-init only creates the empty folder to mount into, at build time. Once the guest answers SSH, the run script mounts each share itself, one plain `mount` command per share, skipped if it is already mounted. Explicit and synchronous, immune to the race that fstab loses.
+So shares are not written into fstab. Once the guest answers SSH, the run script creates each mount-point folder and mounts it itself, one plain `mount` command per share, skipped if it is already mounted. Explicit and synchronous, immune to the race that fstab loses.
 
 ## Which kernel, and why we do not shrink it
 

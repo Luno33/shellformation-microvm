@@ -12,14 +12,22 @@ SHELLFORMATION_DISK_SIZE="${SHELLFORMATION_DISK_SIZE:-10G}"
 images_dir="$SHELLFORMATION_DATA/images"
 instances_dir="$SHELLFORMATION_DATA/instances"
 
+mkdir -p "$SHELLFORMATION_DATA"
+chmod 700 "$SHELLFORMATION_DATA"  # owner-only: images can hold whatever a user's cloud-init baked in
+
 arch="$(uname -m)"
 case "$arch" in
     x86_64|amd64)
         qemu_bin="qemu-system-x86_64"
         architecture_tag="amd64"
         console="ttyS0"
-        acceleration=(-cpu host)
-        [[ -e /dev/kvm ]] && acceleration+=(-enable-kvm)
+        if [[ "$(uname -s)" == "Darwin" ]]; then
+            acceleration=(-accel hvf -cpu host)
+        elif [[ -e /dev/kvm ]]; then
+            acceleration=(-enable-kvm -cpu host)
+        else
+            acceleration=(-accel tcg -cpu qemu64)
+        fi
         machine=(-machine microvm,rtc=on)  # rtc=on: correct clock at build
         virtio_transport="device"  # virtio-mmio: microvm has no PCI
         ;;
@@ -55,8 +63,36 @@ unpacked_sums_url="$img_base/unpacked/SHA256SUMS"  # covers kernel and initrd
 kernel_path="$images_dir/${kernel_url##*/}"
 initrd_path="$images_dir/${initrd_url##*/}"
 kernel_append="root=LABEL=cloudimg-rootfs ro console=$console"
+ubuntu_signing_fingerprint="D2EB44626FDDC30B513D5BB71A5D6C4C7DB87C81"  # "UEC Image Automatic Signing Key <cdimage@ubuntu.com>"
 
 reset_term() { reset 2>/dev/null || true; }
+
+# Optional GPG (GNU Privacy Guard) signature check on Ubuntu's checksums, see docs/supply-chain.md
+gpg_missing_warned=""
+verify_sums_signature() {
+    local sums="$1" tmp gnupg_home attempt actual
+    if ! command -v gpg &>/dev/null; then
+        [[ -n "$gpg_missing_warned" ]] || {
+            echo "Warning: gpg is not installed, Ubuntu's checksums file is trusted without checking its signature (see docs/supply-chain.md). To use this check: install gpg, then 'rm \"$images_dir\"/noble-server-cloudimg-*.img \"$images_dir\"/*-vmlinuz-generic \"$images_dir\"/*-initrd-generic' and rebuild." >&2
+            gpg_missing_warned=1
+        }
+        return 0
+    fi
+    tmp=$(mktemp -d); gnupg_home="$tmp/gnupg"; mkdir -m 700 "$gnupg_home"
+    for attempt in 1 2; do
+        curl -fsSL "https://keyserver.ubuntu.com/pks/lookup?op=get&options=mr&search=0x$ubuntu_signing_fingerprint" \
+            | GNUPGHOME="$gnupg_home" gpg --batch --quiet --import - 2>/dev/null && break
+        [[ "$attempt" -eq 2 ]] && { echo "Could not fetch the Ubuntu signing key from keyserver.ubuntu.com" >&2; rm -rf "$tmp"; exit 1; }
+        sleep 1
+    done
+    actual="$(GNUPGHOME="$gnupg_home" gpg --with-colons --fingerprint 2>/dev/null | awk -F: '/^fpr:/ {print $10; exit}')"
+    [[ "$actual" == "$ubuntu_signing_fingerprint" ]] || { echo "Unexpected Ubuntu signing key fingerprint: $actual" >&2; rm -rf "$tmp"; exit 1; }
+    curl -fsSL -o "$tmp/SHA256SUMS" "$sums"
+    curl -fsSL -o "$tmp/SHA256SUMS.gpg" "$sums.gpg"
+    GNUPGHOME="$gnupg_home" gpg --batch --quiet --verify "$tmp/SHA256SUMS.gpg" "$tmp/SHA256SUMS" 2>/dev/null \
+        || { echo "GPG signature check failed for $sums" >&2; rm -rf "$tmp"; exit 1; }
+    rm -rf "$tmp"
+}
 
 fetch_verified() {
     local url="$1" dest="$2" sums="$3" name expected actual attempt
@@ -82,6 +118,7 @@ tag_from_config() {  # default tag: opencode.cloud-init.yaml -> opencode
 validate_tag() { [[ "$1" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "Bad image name: $1" >&2; exit 1; }; }
 
 ssh_guest() {
+    # Safe here, the port only reaches localhost and the key is fresh for this install.
     ssh -p "$guest_port" -i "$SHELLFORMATION_DATA/vm_key" \
         -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
         -o "SetEnv TERM=xterm-256color" \
@@ -91,7 +128,7 @@ ssh_guest() {
 stop_instance() {
     local f="$1" name pid port dir
     name="$(basename "$f" .state)"
-    IFS=$'\t' read -r pid port dir < "$f" 2>/dev/null || { rm -f "$f"; echo "Cleaned stale $name"; return; }
+    IFS=$'\t' read -r pid port dir 2>/dev/null < "$f" || { rm -f "$f"; echo "Cleaned stale $name"; return; }
     if ! kill -0 "$pid" 2>/dev/null; then rm -f "$f"; echo "Cleaned stale $name (pid $pid gone)"; return; fi
     kill "$pid" 2>/dev/null || { rm -f "$f"; echo "Error stopping $name (signal failed)" >&2; return 1; }
     printf "Stopping %s" "$name"
@@ -122,7 +159,9 @@ cmd_build() {
     [[ -f "$SHELLFORMATION_DATA/vm_key" ]] || ssh-keygen -t ed25519 -f "$SHELLFORMATION_DATA/vm_key" -N "" -C "shellformation" -q
 
     echo "Fetching and verifying boot artifacts..."
+    verify_sums_signature "$sums_url"
     fetch_verified "$img_url" "$src" "$sums_url"
+    verify_sums_signature "$unpacked_sums_url"
     fetch_verified "$kernel_url" "$kernel_path" "$unpacked_sums_url"
     fetch_verified "$initrd_url" "$initrd_path" "$unpacked_sums_url"
 
@@ -131,7 +170,7 @@ cmd_build() {
 
     local tmpdir key port http_pid="" now qemu_status=0
     tmpdir=$(mktemp -d)
-    trap 'reset_term; kill "${http_pid:-}" 2>/dev/null; wait "${http_pid:-}" 2>/dev/null || true; rm -rf "$tmpdir"' RETURN
+    trap 'reset_term; rm -rf "'"$tmpdir"'"' EXIT  # value baked in, not a reference: see cmd_run's trap
     key=$(cat "$SHELLFORMATION_DATA/vm_key.pub")
     now=$(date +%s)
 
@@ -182,8 +221,9 @@ BASE
     } > "$tmpdir/user-data"
 
     port=$(python3 -c "import socket; s=socket.socket(); s.bind(('',0)); print(s.getsockname()[1]); s.close()")
-    python3 -m http.server "$port" --directory "$tmpdir" --bind 0.0.0.0 &>/dev/null &
+    python3 -m http.server "$port" --directory "$tmpdir" --bind 127.0.0.1 &>/dev/null &
     http_pid=$!
+    trap 'reset_term; kill '"$http_pid"' 2>/dev/null; wait '"$http_pid"' 2>/dev/null || true; rm -rf "'"$tmpdir"'"' EXIT
 
     echo "Provisioning VM (a few minutes)..."
     # seed URL on the kernel cmdline (microvm has no SMBIOS)
@@ -214,6 +254,7 @@ cmd_images() {  # ls -lh fields: perm links owner group size month day time/year
 }
 
 cmd_rmi() {  # unconditional: run boots with -snapshot, a live instance keeps its own copy
+    validate_tag "${1:-}"
     [[ -f "$images_dir/${1:-}.qcow2" ]] || { echo "Unknown image: ${1:-}" >&2; exit 1; }
     rm -v "$images_dir/$1.qcow2"
     rm -vf "$images_dir/$1.build.log"
@@ -223,7 +264,7 @@ cmd_list() {
     printf "%-14s %-7s %-6s %s\n" "INSTANCE" "PID" "PORT" "DIRECTORY"
     for f in "$instances_dir"/*.state; do
         [[ -f "$f" ]] || continue
-        IFS=$'\t' read -r pid port dir < "$f"
+        IFS=$'\t' read -r pid port dir 2>/dev/null < "$f" || { rm -f "$f"; continue; }
         kill -0 "$pid" 2>/dev/null || { rm -f "$f"; continue; }
         printf "%-14s %-7s %-6s %s\n" "$(basename "$f" .state)" "$pid" "$port" "$dir"
     done
@@ -238,6 +279,7 @@ cmd_stop() {
         return
     fi
     [[ -n "${1:-}" ]] || { echo "Usage: shellformation stop <instance-id|--all>" >&2; exit 1; }
+    validate_tag "$1"
     local f="$instances_dir/${1}.state"
     [[ -f "$f" ]] || { echo "Unknown instance: $1" >&2; exit 1; }
     stop_instance "$f"
@@ -245,10 +287,11 @@ cmd_stop() {
 
 cmd_ssh() {
     [[ -n "${1:-}" ]] || { echo "Usage: shellformation ssh <instance-id>" >&2; exit 1; }
+    validate_tag "$1"
     local f="$instances_dir/${1}.state"
     [[ -f "$f" ]] || { echo "Unknown instance: $1" >&2; exit 1; }
     local pid guest_port dir
-    IFS=$'\t' read -r pid guest_port dir < "$f"
+    IFS=$'\t' read -r pid guest_port dir 2>/dev/null < "$f" || { rm -f "$f"; echo "Instance $1 is not running" >&2; exit 1; }
     kill -0 "$pid" 2>/dev/null || { rm -f "$f"; echo "Instance $1 is not running" >&2; exit 1; }
     shift
     ssh_guest -tt "$guest_user@localhost" "$@"
@@ -309,39 +352,40 @@ cmd_run() {
         -drive "file=$img,format=qcow2,if=none,id=disk" \
         -device "virtio-blk-$virtio_transport,drive=disk" \
         -device "virtio-net-$virtio_transport,netdev=net0" \
-        -netdev "user,id=net0,hostfwd=tcp::${guest_port}-:22" \
+        -netdev "user,id=net0,hostfwd=tcp:127.0.0.1:${guest_port}-:22" \
         -display none -serial none \
         -device "virtio-balloon-$virtio_transport" "${share_arguments[@]}" &>"$qemu_log" &
     local qemu_pid=$!  # $! is the PID of the last backgrounded command, here the QEMU above
 
     printf "%s\t%s\t%s\n" "$qemu_pid" "$guest_port" "$PWD" > "$state_file"
 
-    trap 'reset_term; stop_instance "'"$state_file"'"' EXIT  # runs on any exit (success, error, or Ctrl-C) to guarantee cleanup
+    trap 'reset_term; stop_instance "'"$state_file"'"; rm -f "'"$qemu_log"'"' EXIT  # runs on any exit (success, error, or Ctrl-C) to guarantee cleanup
 
     printf "Starting VM [$id]"
     until ssh_guest -o ConnectTimeout=1 -o BatchMode=yes "$guest_user@localhost" true 2>/dev/null; do
-        kill -0 "$qemu_pid" 2>/dev/null || { echo; echo "QEMU exited before SSH was reachable:" >&2; cat "$qemu_log" >&2; rm -f "$qemu_log"; exit 1; }
+        kill -0 "$qemu_pid" 2>/dev/null || { echo; echo "QEMU exited before SSH was reachable:" >&2; cat "$qemu_log" >&2; exit 1; }
         printf "."; sleep 1
     done
-    rm -f "$qemu_log"
     echo " ready"
 
-    for m in "${mounts[@]}"; do
-        local gp tag ro mopt
-        IFS=':' read -r _ gp tag ro <<< "$m"
-        mopt="trans=virtio,version=9p2000.L"
-        [[ "$ro" == "ro" ]] && mopt+=",ro"
-        ssh_guest "$guest_user@localhost" "sudo mkdir -p '$gp' && (mountpoint -q '$gp' || sudo mount -t 9p -o $mopt '$tag' '$gp')"
-        [[ "$ro" == "ro" ]] || ssh_guest "$guest_user@localhost" "sudo chown $guest_user:$guest_user '$gp'"
+    for mount in "${mounts[@]}"; do
+        local guest_path tag read_only mount_options guest_path_quoted
+        IFS=':' read -r _ guest_path tag read_only <<< "$mount"
+        mount_options="trans=virtio,version=9p2000.L"
+        [[ "$read_only" == "ro" ]] && mount_options+=",ro"
+        guest_path_quoted=$(printf '%q' "$guest_path")  # guest_path comes from a user-supplied -v spec, quote it for the remote shell
+        ssh_guest "$guest_user@localhost" "sudo mkdir -p $guest_path_quoted && (mountpoint -q $guest_path_quoted || sudo mount -t 9p -o $mount_options '$tag' $guest_path_quoted)"
+        [[ "$read_only" == "ro" ]] || ssh_guest "$guest_user@localhost" "sudo chown $guest_user:$guest_user $guest_path_quoted"
     done
 
     local env_cmds=""
     for e in "${envs[@]+"${envs[@]}"}"; do env_cmds+="export $(printf '%q' "$e"); "; done  # turns each -e KEY=VALUE into an export statement run before the guest command
 
+    local working_directory_quoted; working_directory_quoted=$(printf '%q' "$PWD")  # quote for the remote shell, $PWD can contain a single quote
     if [[ $# -gt 0 ]]; then
-        ssh_guest -tt "$guest_user@localhost" "cd '$PWD'; ${env_cmds}exec$(printf ' %q' "$@")" || true
+        ssh_guest -tt "$guest_user@localhost" "cd $working_directory_quoted; ${env_cmds}exec$(printf ' %q' "$@")" || true
     else
-        ssh_guest -tt "$guest_user@localhost" "cd '$PWD'; ${env_cmds}[ -x /etc/shellformation/entrypoint ] && exec /etc/shellformation/entrypoint || exec \${SHELL:-/bin/bash} -l" || true
+        ssh_guest -tt "$guest_user@localhost" "cd $working_directory_quoted; ${env_cmds}[ -x /etc/shellformation/entrypoint ] && exec /etc/shellformation/entrypoint || exec \${SHELL:-/bin/bash} -l" || true
     fi
 
     trap - EXIT  # clear the trap set above

@@ -4,6 +4,7 @@ packages: [curl, git, build-essential, openssh-server, qemu-guest-agent]
 write_files:
   # baseUrl below uses QEMU's fixed host alias 10.0.2.2, see docs/qemu-machines-and-boot.md
   # Start a llama.cpp server on the host first: llama-server -m model.gguf --host 0.0.0.0 --port 8080
+  # apiKey is a placeholder local llama.cpp ignores, do not put a real key in this file
   - path: /home/dev/.pi/agent/models.json
     content: |
       {

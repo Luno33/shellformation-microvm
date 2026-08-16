@@ -36,20 +36,37 @@ docker run --runtime kata-clh --volume $PWD:/work alpine sh
 
 **Limitations:** heavier than krun. Requires nested virtualization on most clouds.
 
+## Apple container (Apple Silicon)
+
+`container` is Apple's own tool for running Linux containers, announced at WWDC 2025 and open-sourced under Apache-2.0 (github.com/apple/container). It is built on the Containerization Swift package and boots one lightweight virtual machine per container directly on the host through the Virtualization framework, no nested virtualization involved.
+
+```
+container run --volume $PWD:/work alpine sh
+```
+
+- One VM per container, each with its own kernel: the same per-workload isolation model as krun and Kata, native to macOS
+- Boots directly on the host hypervisor, so it works on any Apple Silicon Mac (M1 and later), not just M3+
+- OCI-compatible: pulls and runs standard container images, the same registries Docker and Podman use
+- Platforms: macOS 26 and later, Apple Silicon only, no Intel Macs, no Linux
+- Dependencies: none beyond the OS itself
+- Maintained by Apple
+
+**Limitations:** macOS only, and only macOS 26 and later. Full container-to-container networking also needs macOS 26, containers can't reach each other over the network on macOS 15. Young project, under active development, published boot-time and memory-overhead figures were not found to cite here.
+
 ## Comparison
 
-| | krun (Podman) | Kata Containers (Docker/K8s) |
-|---|---|---|
-| VMM | libkrun (minimal, Rust) | QEMU, Cloud Hypervisor, or Firecracker |
-| Linux | Yes (KVM: x86_64, AArch64) | Yes (KVM: x86_64, AArch64, s390x) |
-| macOS | Yes (Hypervisor.framework, ARM64 only) | No |
-| Startup | < 200 ms | ~1 second |
-| Memory overhead | Single-digit MB | 60-120 MB |
-| FS sharing | virtiofs | virtiofs or 9p |
-| Maturity | Maturing | Production-grade |
-| Ecosystem | Podman | Docker, Kubernetes |
+| | krun (Podman) | Kata Containers (Docker/K8s) | Apple container |
+|---|---|---|---|
+| VMM | libkrun (minimal, Rust) | QEMU, Cloud Hypervisor, or Firecracker | Virtualization framework (via Containerization) |
+| Linux | Yes (KVM: x86_64, AArch64) | Yes (KVM: x86_64, AArch64, s390x) | No |
+| macOS | Yes (Hypervisor.framework, ARM64 only) | No | Yes (Apple Silicon only, macOS 26+) |
+| Startup | < 200 ms | ~1 second | not published |
+| Memory overhead | Single-digit MB | 60-120 MB | not published |
+| FS sharing | virtiofs | virtiofs or 9p | selective host-path mounts via Virtualization framework |
+| Maturity | Maturing | Production-grade | Young, active development |
+| Ecosystem | Podman | Docker, Kubernetes | Apple, OCI-compatible |
 
-Both need hardware virtualization: KVM on Linux, Hypervisor Framework (HVF) on macOS. Kata is Linux-only. Neither runs on Windows except through a Linux virtual machine such as Windows Subsystem for Linux 2.
+krun and Kata both need hardware virtualization: KVM on Linux, Hypervisor Framework (HVF) on macOS. Kata is Linux-only, Apple container is macOS-only. None of the three runs on Windows except through a Linux virtual machine such as Windows Subsystem for Linux 2.
 
 ## macOS Caveat
 
@@ -63,11 +80,8 @@ Security tradeoff: the single-machine model gives strong macOS-host isolation bu
 
 ## Implications for This Project
 
-On Linux, krun or Kata could replace shellformation with a single command, giving per-container microVM isolation cheaply. There the custom tool's remaining value is what they omit: network egress filtering, credential management, and a security-first workflow.
+On Linux, krun or Kata could replace shellformation with a single command, giving per-container microVM isolation cheaply. Neither this project nor those alternatives address network egress filtering or credential management today, both remain open problems regardless of which tool is used.
 
-On Apple Silicon before M3 (M1, M2) the conclusion flips. Per-workload VM isolation requires each VM to run directly on the host through Hypervisor Framework, a single virtualization layer:
+On Apple Silicon, Apple's own `container` tool now closes the gap this section used to describe. Before it existed, getting a kernel per workload on M1 and M2 needed a tool that boots directly on Hypervisor Framework instead of nesting inside Podman's shared machine, since neither Kata nor krun-in-Podman could do that on those chips. `container` does exactly this natively: one VM per workload, no nesting, working from M1 onward once the host runs macOS 26.
 
-- Kata does not run on macOS.
-- krun per container hits the nesting limit above and falls back to one shared machine, where containers share a kernel and isolation between them is weak.
-
-A QEMU based tool like this project sidesteps the nesting: it can boot one VM per workload directly on the host via Hypervisor Framework, so per-workload kernel isolation works on M1. On pre-M3 Macs, the QEMU per-workload approach is the only one here that gives each workload its own kernel.
+That leaves shellformation's case on macOS as ergonomic and structural, not "the only way to get a kernel per workload": a full generic VM (systemd, apt, SSH) rather than an OCI container, the same tool and cloud-init format across Linux and macOS, and no dependency beyond QEMU itself.
