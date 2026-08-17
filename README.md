@@ -69,7 +69,7 @@ shellformation run opencode
 
 Provisioning comes from a cloud-init file, and its name must end in `.cloud-init.yaml` (the example above builds the `opencode` image from `opencode.cloud-init.yaml`). Multiple images can coexist, each built and run under its own name. Two more examples ship the same way: `examples/pi.cloud-init.yaml` and `examples/claude-code.cloud-init.yaml`.
 
-`run <image>` execs `cmd` if one is given, replacing the image's own entrypoint entirely. With no `cmd`, it execs the image's `/etc/shellformation/entrypoint` if the cloud-init file baked one in (a `write_files` entry, see `examples/opencode.cloud-init.yaml`), else drops into a login shell. Each invocation gets its own isolated VM; multiple instances run concurrently.
+By default (no `cmd`, as in `shellformation run opencode` above), `run` execs the image's `/etc/shellformation/entrypoint` if the cloud-init file baked one in (a `write_files` entry, see `examples/opencode.cloud-init.yaml`), else drops into a login shell. Passing a `cmd`, as with `ls -la` above, replaces that entrypoint entirely for the invocation. Each invocation gets its own isolated VM; multiple instances run concurrently.
 
 ## Configuration
 
@@ -106,14 +106,6 @@ shellformation rmi <image>
 shellformation build -f <name>.cloud-init.yaml [-t <image>]
 ```
 
-## Maintenance
-
-```bash
-make nuke          # delete ~/.shellformation entirely (images, instance state, VM key)
-make nuke-images   # delete only the images folder, keeping configs and the VM key
-make test          # run the end-to-end release check, isolated from ~/.shellformation
-```
-
 ## Further reading
 
 - [container-vm-runtimes.md](docs/container-vm-runtimes.md): microVMs versus container runtimes like Podman/krun, Kata, and Apple's own `container`
@@ -121,7 +113,10 @@ make test          # run the end-to-end release check, isolated from ~/.shellfor
 - [microvm.md](docs/microvm.md): the microVM technologies available and why this project picked its stack
 - [qemu-machines-and-boot.md](docs/qemu-machines-and-boot.md): QEMU machine types, virtio transports, and firmware versus direct kernel boot
 - [guest.md](docs/guest.md): what the guest VM is made of and how cloud-init provisions it
+- [supply-chain.md](docs/supply-chain.md): what's pinned and verified when building an image, and what isn't
+
+Contributing or hacking on ShellFormation itself? See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Disclaimer
 
-This project is not affiliated with or endorsed by any third-party tool referenced in its example configs.
+This project is not affiliated with or endorsed by any third-party tool referenced in its example configs. It is provided as-is with no warranty (see `LICENSE`). Running it, and any workload inside it, is at your own risk.
