@@ -35,21 +35,22 @@ write_files:
     permissions: '0755'
     content: |
       #!/bin/sh
-      # To update: change version= below and rerun
+      # Pinned to v0.84.0; see docs/supply-chain.md for why and how to update
       set -e
       version=0.84.0
       arch=$(uname -m)
       case "$arch" in
-        x86_64) target=x64 ;;
-        aarch64) target=arm64 ;;
+        x86_64) target=x64; sha256=061e4fd191aaf5733b709aec30fce0693b7575a913e942990c0de9f31fc5c4db ;;
+        aarch64) target=arm64; sha256=67e331ab3e191e45a2197c1127a7b44e98fe04d93d4654d7cba769019cf1b694 ;;
         *) echo "Unsupported arch: $arch" >&2; exit 1 ;;
       esac
       filename="pi-linux-$target.tar.gz"
       base="https://github.com/earendil-works/pi/releases/download/v${version}"
       tmp=$(mktemp -d)
       curl -fsSL -o "$tmp/$filename" "$base/$filename"
-      curl -fsSL -o "$tmp/SHA256SUMS" "$base/SHA256SUMS"
-      (cd "$tmp" && grep " $filename\$" SHA256SUMS | sha256sum -c -)
+      actual=$(sha256sum "$tmp/$filename" | awk '{print $1}')
+      echo "$filename sha256: $actual"
+      [ "$actual" = "$sha256" ] || { echo "Checksum mismatch for $filename, expected $sha256" >&2; exit 1; }
       tar -xzf "$tmp/$filename" -C "$tmp"
       rm -rf "$HOME/.local/share/pi-agent"
       mkdir -p "$HOME/.local/share"

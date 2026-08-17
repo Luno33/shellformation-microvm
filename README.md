@@ -44,19 +44,19 @@ Then, from everywhere, `run` mounts whatever directory you're in:
 
 ```bash
 cd ~/Projects/my-app
-shellformation run <image>                              # boot the named image, mount $PWD at the same path, run its entrypoint, destroy on exit
-shellformation run <image> -v ~/datasets:/data          # also mount an extra host folder, read-write
-shellformation run <image> -v ~/notes:/notes:ro         # :ro mounts read-only
-shellformation run <image> -e MY_API_KEY=secret         # set an extra env var for this invocation
-shellformation run <image> ls -la                       # run an arbitrary command instead of the entrypoint
+shellformation run <image>                                   # boot the named image, mount $PWD at the same path, run its entrypoint, destroy on exit
+shellformation run <image> -v ~/datasets:/data               # also mount an extra host folder, read-write
+shellformation run <image> -v ~/notes:/notes:ro              # :ro mounts read-only
+shellformation run <image> -e MY_API_KEY=secret              # set an extra env var for this invocation
+shellformation run <image> ls -la                            # run an arbitrary command instead of the entrypoint
 shellformation build -f <name>.cloud-init.yaml [-t <image>]  # build a named image, tag defaults to the file's basename
-shellformation images                             # list built images
-shellformation rmi <image>                        # remove a built image
-shellformation list                               # show running VMs (alias: ps)
-shellformation ssh <id>                           # SSH into a running VM
-shellformation stop <id>                          # stop a specific VM
-shellformation stop --all                         # stop all VMs
-shellformation --help                             # show help
+shellformation images                                        # list built images
+shellformation rmi <image>                                   # remove a built image
+shellformation list                                          # show running VMs (alias: ps)
+shellformation ssh <id>                                      # SSH into a running VM
+shellformation stop <id>                                     # stop a specific VM
+shellformation stop --all                                    # stop all VMs
+shellformation --help                                        # show help
 ```
 
 For example, building the shipped OpenCode config from the repo root, then running it against a scratch directory (`run` mounts `$PWD` read-write, see [Shared directories](#shared-directories) below, so point it at a workspace you're fine with an agent editing, not the repo itself):

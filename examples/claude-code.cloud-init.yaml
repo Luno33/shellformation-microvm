@@ -20,16 +20,15 @@ write_files:
     permissions: '0755'
     content: |
       #!/bin/sh
-      # To update: change version= below and rerun
+      # Pinned to v2.1.223; see docs/supply-chain.md for why and how to update
       set -e
       version=2.1.223
-      fingerprint="31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE"
+      fingerprint="31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE"  # published at code.claude.com/docs/en/setup, "Binary integrity and code signing"
       tmp=$(mktemp -d)
       export GNUPGHOME="$tmp/gnupg"
       mkdir -m 700 "$GNUPGHOME"
       curl -fsSL https://downloads.claude.ai/keys/claude-code.asc | gpg --import
       actual=$(gpg --with-colons --fingerprint security@anthropic.com | awk -F: '/^fpr:/ {print $10; exit}')
-      # On a key rotation this fails once; copy the printed fingerprint above into this script and rerun
       [ "$actual" = "$fingerprint" ] || { echo "Unexpected signing key fingerprint: $actual" >&2; exit 1; }
       repo="https://downloads.claude.ai/claude-code-releases"
       curl -fsSL -o "$tmp/manifest.json" "$repo/$version/manifest.json"

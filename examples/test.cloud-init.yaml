@@ -1,0 +1,8 @@
+#cloud-config
+# Minimal image for the framework test suite (test/e2e.sh)
+write_files:
+  - path: /etc/shellformation/entrypoint
+    permissions: '0755'
+    content: |
+      #!/bin/sh
+      echo shellformation-test-entrypoint-ok

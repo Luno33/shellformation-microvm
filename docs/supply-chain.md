@@ -19,3 +19,11 @@ Verifying a signature usually needs a dedicated tool. Requiring that tool on eve
 ## Fail closed, not open, once attempted
 
 If the tool is present and a check is attempted, any failure (an unreachable key server, the wrong key, a bad signature) has to fail the operation outright, never fall back silently to the checksum-only path. Otherwise an attacker able to interfere with the network could deliberately break just the signature check, by blocking the key fetch, say, forcing the weaker path exactly when they need it and defeating the reason the check exists.
+
+## Rebuilding from source proves integrity, not origin either
+
+Cloning a named commit and rebuilding it yourself, then comparing the result's hash to a published artifact, closes the same gap a same-origin checksum leaves open: tampering in the download channel. It closes nothing else. If the upstream project's own source or release pipeline is compromised, a rebuild reproduces that same compromised artifact bit for bit, the comparison matches, and nothing catches it. Proving who wrote a commit needs a signature checked against a key pinned independently of that project's own repository or release infrastructure. Without one, picking which commit to trust is a judgment call, not a verification.
+
+## Updating a pinned hash or fingerprint
+
+This repo's example cloud-init files pin a trust value rather than fetch one at install time: a sha256 in `opencode.cloud-init.yaml` and `pi.cloud-init.yaml`, a GPG key fingerprint in `claude-code.cloud-init.yaml`. To bump a pinned version, bump the script's `version=` line first, its own `curl` line then shows the exact URL to fetch. For a hash, run `sha256sum` on the downloaded file yourself, don't copy the value from a checksums file published alongside it on the same release. For a fingerprint, cross-check the printed value against one published somewhere independent of that download, a project's own security page, say, not just against itself. Repeat from a second network if you can, a match across two independent checks is what makes the pin worth having. Paste the confirmed value into the script. The mismatch it then reports against the old value on the next run is expected, not a bug.

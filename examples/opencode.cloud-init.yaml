@@ -57,7 +57,7 @@ write_files:
     permissions: '0755'
     content: |
       #!/bin/sh
-      # Pinned to v1.18.14; upstream publishes no checksum, so we verify our own
+      # Pinned to v1.18.14; see docs/supply-chain.md for why and how to update
       set -e
       version=1.18.14
       arch=$(uname -m)
@@ -79,7 +79,6 @@ write_files:
       curl -fsSL -o "$tmp/$filename" "https://github.com/anomalyco/opencode/releases/download/v${version}/${filename}"
       actual=$(sha256sum "$tmp/$filename" | awk '{print $1}')
       echo "$filename sha256: $actual"
-      # On a version bump this fails once; copy the printed sha256 above into this script and rerun
       [ "$actual" = "$sha256" ] || { echo "Checksum mismatch for $filename, expected $sha256" >&2; exit 1; }
       tar -xzf "$tmp/$filename" -C "$tmp"
       mkdir -p "$HOME/.opencode/bin"

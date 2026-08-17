@@ -11,6 +11,7 @@ guest_user="dev"
 SHELLFORMATION_DISK_SIZE="${SHELLFORMATION_DISK_SIZE:-10G}"
 images_dir="$SHELLFORMATION_DATA/images"
 instances_dir="$SHELLFORMATION_DATA/instances"
+keys_dir="$SHELLFORMATION_DATA/keys"
 
 mkdir -p "$SHELLFORMATION_DATA"
 chmod 700 "$SHELLFORMATION_DATA"  # owner-only: images can hold whatever a user's cloud-init baked in
@@ -117,9 +118,11 @@ tag_from_config() {  # default tag: opencode.cloud-init.yaml -> opencode
 
 validate_tag() { [[ "$1" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "Bad image name: $1" >&2; exit 1; }; }
 
+require_tools() { local t; for t in "$@"; do command -v "$t" &>/dev/null || { echo "Missing required tool: $t" >&2; exit 1; }; done; }
+
 ssh_guest() {
     # Safe here, the port only reaches localhost and the key is fresh for this install.
-    ssh -p "$guest_port" -i "$SHELLFORMATION_DATA/vm_key" \
+    ssh -p "$guest_port" -i "$keys_dir/vm_key" \
         -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
         -o "SetEnv TERM=xterm-256color" \
         "$@"
@@ -138,6 +141,7 @@ stop_instance() {
 }
 
 cmd_build() {
+    require_tools "$qemu_bin" qemu-img ssh-keygen python3 curl shasum
     local user_config="" tag=""
     while [[ $# -gt 0 ]]; do
         case "$1" in
@@ -156,7 +160,14 @@ cmd_build() {
     local log="$images_dir/$tag.build.log"
     local src="$images_dir/${img_url##*/}"
     [[ -f "$img" ]] && { echo "$img exists, 'shellformation rmi $tag' to rebuild."; exit 1; }
-    [[ -f "$SHELLFORMATION_DATA/vm_key" ]] || ssh-keygen -t ed25519 -f "$SHELLFORMATION_DATA/vm_key" -N "" -C "shellformation" -q
+    # Parallel-safe: generated privately, published with ln only if we're first to publish.
+    mkdir -p "$keys_dir"
+    if [[ ! -f "$keys_dir/vm_key" ]]; then
+        local tmp_key; tmp_key=$(mktemp -u "$keys_dir/.vm_key.$$.XXXXXX")
+        ssh-keygen -t ed25519 -f "$tmp_key" -N "" -C "shellformation" -q
+        ln "$tmp_key" "$keys_dir/vm_key" 2>/dev/null && ln "$tmp_key.pub" "$keys_dir/vm_key.pub" 2>/dev/null
+        rm -f "$tmp_key" "$tmp_key.pub"
+    fi
 
     echo "Fetching and verifying boot artifacts..."
     verify_sums_signature "$sums_url"
@@ -171,7 +182,7 @@ cmd_build() {
     local tmpdir key port http_pid="" now qemu_status=0
     tmpdir=$(mktemp -d)
     trap 'reset_term; rm -rf "'"$tmpdir"'"' EXIT  # value baked in, not a reference: see cmd_run's trap
-    key=$(cat "$SHELLFORMATION_DATA/vm_key.pub")
+    key=$(cat "$keys_dir/vm_key.pub")
     now=$(date +%s)
 
     echo "instance-id: shellformation" > "$tmpdir/meta-data"
@@ -286,6 +297,7 @@ cmd_stop() {
 }
 
 cmd_ssh() {
+    require_tools ssh
     [[ -n "${1:-}" ]] || { echo "Usage: shellformation ssh <instance-id>" >&2; exit 1; }
     validate_tag "$1"
     local f="$instances_dir/${1}.state"
@@ -298,6 +310,7 @@ cmd_ssh() {
 }
 
 cmd_run() {
+    require_tools "$qemu_bin" ssh python3
     [[ -n "${1:-}" ]] || { echo "Usage: shellformation run <image> [-v <host>:<guest>[:ro]]... [-e KEY=VALUE]... [cmd...]" >&2; exit 1; }
     validate_tag "$1"
     local img="$images_dir/$1.qcow2"
@@ -392,10 +405,6 @@ cmd_run() {
     reset_term
     stop_instance "$state_file"
 }
-
-for _cmd in "$qemu_bin" qemu-img ssh ssh-keygen python3 curl shasum; do
-    command -v "$_cmd" &>/dev/null || { echo "Missing required tool: $_cmd" >&2; exit 1; }
-done
 
 case "${1:-}" in
     --help|-h)
