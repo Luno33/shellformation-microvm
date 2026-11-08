@@ -486,23 +486,29 @@ check "ssh on an empty state file gives a clean error" "" -- ssh_on_empty_state_
 check "list skips an empty state file cleanly" "" -- list_skips_empty_state_file_cleanly
 check "stop on an empty state file cleans up quietly" "" -- stop_on_empty_state_file_is_clean
 
-run_interrupt_during_boot_cleans_up() {
-    local before after run_pid
-    before=$(find /tmp -maxdepth 1 -name 'tmp.*' 2>/dev/null | sort)
-    shellformation run test -- sleep 120 &>/dev/null &
+run_interrupt_cleans_up() {  # $1: seconds into run to interrupt
+    local tmp="${TMPDIR:-/tmp}" before after run_pid left  # mktemp writes to $TMPDIR, not /tmp, on macOS
+    before=$(find "$tmp" -maxdepth 1 -name 'tmp.*' 2>/dev/null | sort)
+    "$repo_root/shellformation.sh" run test -- sleep 120 &>/dev/null &  # the script itself, a backgrounded function would be a subshell and get the signal instead
     run_pid=$!
-    sleep 1  # land inside the boot-wait loop, before SSH is reachable
+    sleep "$1"
     kill -TERM "$run_pid" 2>/dev/null  # SIGINT is ignored for a script's own background jobs
     wait "$run_pid" 2>/dev/null
-    after=$(find /tmp -maxdepth 1 -name 'tmp.*' 2>/dev/null | sort)
-    echo "before=[$before] after=[$after]"  # shown on failure
-    [[ "$after" == "$before" ]]
+    for _ in 1 2 3 4 5; do  # QEMU may take a moment to exit after its signal
+        left=$(pgrep -f "$SHELLFORMATION_DATA/images/test.qcow2") || break
+        sleep 1
+    done
+    after=$(find "$tmp" -maxdepth 1 -name 'tmp.*' 2>/dev/null | sort)
+    echo "before=[$before] after=[$after] qemu_left=[$left]"  # shown on failure
+    [[ "$after" == "$before" && -z "$left" ]]
 }
 
 echo -e "${DIM}Section took $(format_duration "$section_seconds")${RESET}"
 section "6.2. Interrupting run mid-boot cleans up"
 section_seconds=0
-check "Ctrl-C during boot-wait leaves no orphaned qemu_log" "" -- run_interrupt_during_boot_cleans_up
+for delay in 0.1 0.3 0.5 1; do  # several moments, to hit before and after the state file exists
+    check "Ctrl-C ${delay}s into run leaves no QEMU and no log" "" -- run_interrupt_cleans_up "$delay"
+done
 
 port_theft_recovers_on_run() {
     local shim_dir steal_token steal_log

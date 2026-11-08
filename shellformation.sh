@@ -200,7 +200,7 @@ cmd_build() {
 
     local tmpdir key port http_pid="" now qemu_status=0 seed_attempt partial="$img.partial"  # renamed to $img only on success
     tmpdir=$(mktemp -d)
-    trap 'reset_term; rm -rf "'"$tmpdir"'" "'"$partial"'"' EXIT  # value baked in, not a reference: see cmd_run's trap
+    trap 'reset_term; rm -rf "'"$tmpdir"'" "'"$partial"'"' EXIT  # values baked in: cmd_build's locals are gone when EXIT fires
     cp "$src" "$partial"
     qemu-img resize "$partial" "$SHELLFORMATION_DISK_SIZE" 2>/dev/null
     key=$(cat "$keys_dir/vm_key.pub")
@@ -388,7 +388,9 @@ cmd_run() {
         ((++index))
     done
 
-    local launch_attempt qemu_pid qemu_log ssh_error qemu_died
+    local launch_attempt qemu_pid ssh_error qemu_died
+    qemu_log=""  # not local: the EXIT trap reads it after cmd_run has returned
+    trap 'reset_term; [[ ! -f "'"$state_file"'" ]] || stop_instance "'"$state_file"'"; kill $(jobs -p) 2>/dev/null || true; rm -f "$qemu_log"' EXIT  # set before QEMU starts, so a Ctrl-C at any moment still stops it
     for launch_attempt in 1 2 3; do
         guest_port=$(pick_free_port)
 
@@ -405,8 +407,6 @@ cmd_run() {
         qemu_pid=$!  # $! is the PID of the last backgrounded command, here the QEMU above
 
         printf "%s\t%s\t%s\n" "$qemu_pid" "$guest_port" "$PWD" > "$state_file"
-
-        trap 'reset_term; stop_instance "'"$state_file"'"; rm -f "'"$qemu_log"'"' EXIT  # runs on any exit (success, error, or Ctrl-C) to guarantee cleanup
 
         printf "Starting VM [$id]"
         qemu_died=""
