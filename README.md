@@ -13,7 +13,7 @@ Each VM boots its own kernel, isolated from the host by hardware virtualization 
 That isolation stops at the kernel boundary. Two things it does **not** cover:
 
 - **Network egress.** The guest has full, unfiltered outbound network access. Anything running inside it, including the workload itself, can reach the internet.
-- **Mounted directories.** Whatever you mount with `-v`, read-only or not, is fully readable (and writable, unless `:ro`) by whatever runs inside the guest. Never mount credentials, keys, or other secrets the workload doesn't need.
+- **Mounted directories.** Whatever you mount with `-v`, read-only or not, is fully readable (and writable, unless `:ro`) by whatever runs inside the guest, with your own permissions: file modes and symlinks it creates are real on the host. Never mount credentials, keys, or other secrets the workload doesn't need.
 
 ## Prerequisites
 

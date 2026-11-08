@@ -4,6 +4,9 @@
 
 set -euo pipefail
 
+# As root, QEMU's file operations on shared folders would be root's (docs/qemu-machines-and-boot.md)
+[[ "$(id -u)" -ne 0 ]] || { echo "Don't run shellformation as root, run it as your own user." >&2; exit 1; }
+
 SHELLFORMATION_DATA="${SHELLFORMATION_DATA:-$HOME/.shellformation}"
 SHELLFORMATION_RAM="${SHELLFORMATION_RAM:-2G}"
 SHELLFORMATION_CPUS="${SHELLFORMATION_CPUS:-2}"
@@ -215,6 +218,7 @@ bootcmd:
   - [ systemctl, mask, ModemManager.service, multipathd.service ]
 users:
   - name: $guest_user
+    uid: $(id -u)  # same as the host user, so shared files are the guest user's own (docs/qemu-machines-and-boot.md)
     sudo: ALL=(ALL) NOPASSWD:ALL
     shell: /bin/bash
     ssh_authorized_keys:
@@ -362,7 +366,8 @@ cmd_run() {
 
     # $PWD mounts at the identical path in the guest (see README's Shared directories)
     # fsdev+device built explicitly so the transport follows the board (docs/qemu-machines-and-boot.md)
-    local share_arguments=(-fsdev "local,id=fs-work,path=$PWD,security_model=mapped-xattr"
+    # security_model=none: real host file operations, done as you (docs/qemu-machines-and-boot.md)
+    local share_arguments=(-fsdev "local,id=fs-work,path=$PWD,security_model=none"
               -device "virtio-9p-$virtio_transport,fsdev=fs-work,mount_tag=work")
     local mounts=("$PWD:$PWD:work:")
 
@@ -373,9 +378,9 @@ cmd_run() {
         [[ -n "$host_path" && -n "$guest_path" ]] || { echo "Bad -v spec: $specification (need <host>:<guest>[:ro])" >&2; exit 1; }
         [[ "$read_only" == "ro" || -z "$read_only" ]] || { echo "Bad -v spec: $specification (only :ro is a valid third field)" >&2; exit 1; }
         [[ -d "$host_path" ]] || mkdir -p "$host_path"
-        host_path="$(cd "$host_path" && pwd -P)"  # resolve to an absolute path, mapped-xattr needs one
+        host_path="$(cd "$host_path" && pwd -P)"  # resolve to an absolute path, QEMU needs one
 
-        local fsdev_options="local,id=fs$index,path=$host_path,security_model=mapped-xattr"
+        local fsdev_options="local,id=fs$index,path=$host_path,security_model=none"
         [[ "$read_only" == "ro" ]] && fsdev_options+=",readonly=on"  # deny writes at the host device, not just the guest mount
         share_arguments+=(-fsdev "$fsdev_options"
              -device "virtio-9p-$virtio_transport,fsdev=fs$index,mount_tag=vol$index")
@@ -433,7 +438,6 @@ cmd_run() {
         [[ "$read_only" == "ro" ]] && mount_options+=",ro"
         guest_path_quoted=$(printf '%q' "$guest_path")  # guest_path comes from a user-supplied -v spec, quote it for the remote shell
         ssh_guest "$guest_user@localhost" "sudo mkdir -p $guest_path_quoted && (mountpoint -q $guest_path_quoted || sudo mount -t 9p -o $mount_options '$tag' $guest_path_quoted)"
-        [[ "$read_only" == "ro" ]] || ssh_guest "$guest_user@localhost" "sudo chown $guest_user:$guest_user $guest_path_quoted"
     done
 
     local env_cmds=""

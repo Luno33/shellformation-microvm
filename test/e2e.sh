@@ -21,6 +21,17 @@ help_has_env_and_flags() {
 section "0. Setup sanity"
 check "--help mentions env vars and flags" "" -- help_has_env_and_flags
 
+refuses_to_run_as_root() {
+    local shim out
+    shim=$(mktemp -d)
+    printf '#!/bin/sh\n[ "$1" = -u ] && echo 0 || exec /usr/bin/id "$@"\n' > "$shim/id" && chmod +x "$shim/id"  # fake id: "id -u" answers 0 (root)
+    out=$(PATH="$shim:$PATH" shellformation images 2>&1)
+    rm -rf "$shim"
+    echo "$out"  # shown on failure
+    grep -qF "Don't run shellformation as root" <<< "$out"
+}
+check "refuses to run as root" "" -- refuses_to_run_as_root
+
 echo -e "${DIM}Section took $(format_duration "$section_seconds")${RESET}"
 section "0.1. Path traversal in rmi/stop/ssh ids rejected"
 section_seconds=0
@@ -348,6 +359,59 @@ working_directory_with_quote_is_escaped() {
     (cd "$dir" && shellformation run test -- pwd)
 }
 check "working directory with a single quote is preserved" "/tmp/sf-quote's-cwd" -- working_directory_with_quote_is_escaped
+
+echo -e "${DIM}Section took $(format_duration "$section_seconds")${RESET}"
+section "5.2. Shared folders behave like a local folder of the host user"
+section_seconds=0
+fresh_dir() { rm -rf "$1" && mkdir -p "$1" && cd -P "$1"; }  # -P: macOS /tmp is a symlink
+
+guest_uid_matches_host() {
+    local out
+    out=$(shellformation run test -- id -u | tr -d '\r')
+    echo "$out"  # shown on failure
+    grep -qxF "$(id -u)" <<< "$out"
+}
+existing_files_writable_without_chown() (
+    fresh_dir /tmp/sf-test-existing
+    echo before > notes.txt
+    mkdir -p .git/objects && echo blob > .git/objects/ab && chmod 444 .git/objects/ab  # git stores objects read-only
+    local out
+    out=$(shellformation run test -- sh -c 'echo after >> notes.txt && echo APPEND_OK' 2>&1)
+    echo "$out"  # shown on failure
+    grep -qF APPEND_OK <<< "$out" && grep -qF after notes.txt && [[ ! -w .git/objects/ab ]]
+)
+guest_metadata_is_real_on_host() (
+    fresh_dir /tmp/sf-test-metadata
+    shellformation run test -- sh -c 'printf "#!/bin/sh\necho SCRIPT_RAN\n" > tool.sh && chmod +x tool.sh && ln -s tool.sh link.sh'
+    [[ -O tool.sh && -x tool.sh && -L link.sh ]] && ./link.sh | grep -qF SCRIPT_RAN
+)
+guest_root_cannot_chown_host_files() (
+    fresh_dir /tmp/sf-test-chown
+    touch mine
+    shellformation run test -- sudo chown root:root mine 2>&1
+    [[ -O mine ]]
+)
+check "guest user has the host user's UID" "" -- guest_uid_matches_host
+check "existing host files are writable, no chown needed" "" -- existing_files_writable_without_chown
+check "guest chmod +x and symlinks are real on the host" "" -- guest_metadata_is_real_on_host
+check "guest root can't chown host files" "" -- guest_root_cannot_chown_host_files
+guest_root_cannot_create_device_files() (
+    fresh_dir /tmp/sf-test-mknod
+    shellformation run test -- sudo mknod devnode c 1 3 2>&1  # c 1 3: /dev/null's device numbers
+    [[ ! -e devnode ]]
+)
+host_symlink_does_not_leak_outside_files() (
+    mkdir -p /tmp/sf-test-outside && echo HOST_SECRET > /tmp/sf-test-outside/secret  # outside every share
+    fresh_dir /tmp/sf-test-symlink
+    ln -s /tmp/sf-test-outside/secret link
+    local out
+    out=$(shellformation run test -- cat link 2>&1)
+    echo "$out"  # shown on failure
+    ! grep -qF HOST_SECRET <<< "$out"
+)
+check "guest root can't create device files on the host" "" -- guest_root_cannot_create_device_files
+check "a project symlink to a host file doesn't leak that file" "" -- host_symlink_does_not_leak_outside_files
+check "guest root can't write a :ro volume" "WRITE_BLOCKED_OK" -- shellformation run test --volume /tmp/sf-test-ro:/ro:ro -- sh -c 'sudo touch /ro/test && echo WRITE_SUCCEEDED_BAD || echo WRITE_BLOCKED_OK'
 
 echo -e "${DIM}Section took $(format_duration "$section_seconds")${RESET}"
 section "6. Instance management"

@@ -107,6 +107,16 @@ virtiofs is a performance add-on. A self-contained runner wanting one trusted de
 
 Setting up a share takes two QEMU pieces. `-fsdev` is the host side: which folder to expose and how. `-device` is the guest side: it attaches that folder to the guest over a specific transport. The device name carries the same transport suffix covered above, `virtio-9p-pci` on boards with a PCI bus, `virtio-9p-device` on `microvm`. Since this project runs on both boards, it builds the two pieces explicitly and picks the transport suffix that matches whichever board is running.
 
+### File ownership in a share
+
+QEMU serves the share as an ordinary host process. Every file operation of the guest, root's included, runs on the host as the user running QEMU. Permissions are checked twice: the guest kernel checks against the owner QEMU reports, then the host checks QEMU's real system call. Only the host check is a boundary. QEMU running as root therefore gives the guest root's power over the share.
+
+`-fsdev`'s `security_model` decides what QEMU stores and reports ([manpage](https://www.qemu.org/docs/master/system/qemu-manpage.html), `-fsdev`):
+
+- `passthrough`: guest owners become real host owners. Needs QEMU running as root.
+- `none`: passthrough without root. Modes, symlinks and new files are real host operations, and the guest sees the real host owner. A guest `chown` runs for real and fails ([source](https://github.com/qemu/qemu/blob/v10.0.2/hw/9pfs/9p-local.c#L1054-L1058)). Only the `chown` QEMU attempts on file creation has its failure ignored ([source](https://github.com/qemu/qemu/blob/v10.0.2/hw/9pfs/9p-local.c#L443-L455)).
+- `mapped-xattr`: the guest's owner, mode and symlink target are stored in `user.virtfs.*` extended attributes, the real file keeps QEMU's user. New files land on the host as `0600` ([source](https://github.com/qemu/qemu/blob/v10.0.2/fsdev/file-op-9p.h#L30)), symlinks as regular files holding the target ([source](https://github.com/qemu/qemu/blob/v10.0.2/hw/9pfs/9p-local.c#L897-L909)).
+
 ## The serial console differs by architecture
 
 A microVM has no screen, so the kernel prints boot messages and the shell to a serial port. `console=` in the kernel command line names that port, and the name differs by board: `console=ttyS0` on x86, `console=ttyAMA0` on the arm64 `virt` board. Name the wrong one and the screen stays blank even though the guest booted.
