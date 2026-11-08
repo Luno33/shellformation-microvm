@@ -66,7 +66,10 @@ initrd_path="$images_dir/${initrd_url##*/}"
 kernel_append="root=LABEL=cloudimg-rootfs ro console=$console"
 ubuntu_signing_fingerprint="D2EB44626FDDC30B513D5BB71A5D6C4C7DB87C81"  # "UEC Image Automatic Signing Key <cdimage@ubuntu.com>"
 
-reset_term() { reset 2>/dev/null || true; }
+reset_term() {
+    stty sane 2>/dev/null || true
+    printf '\033[?1049l\033[?1000l\033[?1002l\033[?1003l\033[?1006l\033[?1004l\033[?2004l\033[?25h\033>\033[?7h\033[r\033(B\033[0m\r\n' 2>/dev/null || true
+}
 
 # Optional GPG (GNU Privacy Guard) signature check on Ubuntu's checksums, see docs/supply-chain.md
 gpg_missing_warned=""
@@ -119,6 +122,22 @@ tag_from_config() {  # default tag: opencode.cloud-init.yaml -> opencode
 validate_tag() { [[ "$1" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "Bad image name: $1" >&2; exit 1; }; }
 
 require_tools() { local t; for t in "$@"; do command -v "$t" &>/dev/null || { echo "Missing required tool: $t" >&2; exit 1; }; done; }
+
+pick_free_port() { python3 -c "import socket; s=socket.socket(); s.bind(('',0)); print(s.getsockname()[1]); s.close()"; }
+
+# Confirms our own server answers on port $1
+seed_server_reachable() {
+    python3 -c "
+import urllib.request, time
+for _ in range(10):
+    try:
+        with urllib.request.urlopen('http://127.0.0.1:$1/meta-data', timeout=1) as r:
+            exit(0 if b'shellformation' in r.read() else 1)
+    except Exception:
+        time.sleep(0.1)
+exit(1)
+"
+}
 
 ssh_guest() {
     # Safe here, the port only reaches localhost and the key is fresh for this install.
@@ -179,7 +198,7 @@ cmd_build() {
     cp "$src" "$img"
     qemu-img resize "$img" "$SHELLFORMATION_DISK_SIZE" 2>/dev/null
 
-    local tmpdir key port http_pid="" now qemu_status=0
+    local tmpdir key port http_pid="" now qemu_status=0 seed_attempt
     tmpdir=$(mktemp -d)
     trap 'reset_term; rm -rf "'"$tmpdir"'"' EXIT  # value baked in, not a reference: see cmd_run's trap
     key=$(cat "$keys_dir/vm_key.pub")
@@ -231,9 +250,16 @@ BASE
         printf -- '\n--%s--\n' "$b"
     } > "$tmpdir/user-data"
 
-    port=$(python3 -c "import socket; s=socket.socket(); s.bind(('',0)); print(s.getsockname()[1]); s.close()")
-    python3 -m http.server "$port" --directory "$tmpdir" --bind 127.0.0.1 &>/dev/null &
-    http_pid=$!
+    for seed_attempt in 1 2 3; do
+        port=$(pick_free_port)
+        python3 -m http.server "$port" --directory "$tmpdir" --bind 127.0.0.1 &>/dev/null &
+        http_pid=$!
+        seed_server_reachable "$port" && break
+        echo "Seed server port $port unusable, retrying with a new one" >&2
+        kill "$http_pid" 2>/dev/null || true; wait "$http_pid" 2>/dev/null || true
+        http_pid=""
+    done
+    [[ -n "$http_pid" ]] || { echo "Could not start the cloud-init seed server, its port kept getting taken by another process" >&2; exit 1; }
     trap 'reset_term; kill '"$http_pid"' 2>/dev/null; wait '"$http_pid"' 2>/dev/null || true; rm -rf "'"$tmpdir"'"' EXIT
 
     echo "Provisioning VM (a few minutes)..."
@@ -313,8 +339,9 @@ cmd_run() {
     require_tools "$qemu_bin" ssh python3
     [[ -n "${1:-}" ]] || { echo "Usage: shellformation run <image> [-v <host>:<guest>[:ro]]... [-e KEY=VALUE]... [cmd...]" >&2; exit 1; }
     validate_tag "$1"
-    local img="$images_dir/$1.qcow2"
-    [[ -f "$img" ]] || { echo "Unknown image '$1', build it first: shellformation build -f <name>.cloud-init.yaml" >&2; exit 1; }
+    local tag="$1"
+    local img="$images_dir/$tag.qcow2"
+    [[ -f "$img" ]] || { echo "Unknown image '$tag', build it first: shellformation build -f <name>.cloud-init.yaml" >&2; exit 1; }
     shift
 
     local vols=() envs=()
@@ -332,8 +359,6 @@ cmd_run() {
     local id="$(od -An -tx1 -N4 /dev/urandom | tr -d ' \n')"
     local state_file="$instances_dir/${id}.state"
     mkdir -p "$instances_dir"
-
-    guest_port=$(python3 -c "import socket; s=socket.socket(); s.bind(('',0)); print(s.getsockname()[1]); s.close()")
 
     # $PWD mounts at the identical path in the guest (see README's Shared directories)
     # fsdev+device built explicitly so the transport follows the board (docs/qemu-machines-and-boot.md)
@@ -358,28 +383,48 @@ cmd_run() {
         ((++index))
     done
 
-    # backgrounded with the shell's '&', not a QEMU-side fork, which the sandbox below denies (docs/qemu-machines-and-boot.md)
-    local qemu_log; qemu_log=$(mktemp)
-    "$qemu_bin" "${sandbox[@]+"${sandbox[@]}"}" "${machine[@]}" "${acceleration[@]}" -m "$SHELLFORMATION_RAM" -smp "$SHELLFORMATION_CPUS" -snapshot \
-        -kernel "$kernel_path" -initrd "$initrd_path" -append "$kernel_append shellformation_now=$(date +%s)" \
-        -drive "file=$img,format=qcow2,if=none,id=disk" \
-        -device "virtio-blk-$virtio_transport,drive=disk" \
-        -device "virtio-net-$virtio_transport,netdev=net0" \
-        -netdev "user,id=net0,hostfwd=tcp:127.0.0.1:${guest_port}-:22" \
-        -display none -serial none \
-        -device "virtio-balloon-$virtio_transport" "${share_arguments[@]}" &>"$qemu_log" &
-    local qemu_pid=$!  # $! is the PID of the last backgrounded command, here the QEMU above
+    local launch_attempt qemu_pid qemu_log ssh_error qemu_died
+    for launch_attempt in 1 2 3; do
+        guest_port=$(pick_free_port)
 
-    printf "%s\t%s\t%s\n" "$qemu_pid" "$guest_port" "$PWD" > "$state_file"
+        # backgrounded with the shell's '&', not a QEMU-side fork, which the sandbox below denies (docs/qemu-machines-and-boot.md)
+        qemu_log=$(mktemp)
+        "$qemu_bin" "${sandbox[@]+"${sandbox[@]}"}" "${machine[@]}" "${acceleration[@]}" -m "$SHELLFORMATION_RAM" -smp "$SHELLFORMATION_CPUS" -snapshot \
+            -kernel "$kernel_path" -initrd "$initrd_path" -append "$kernel_append shellformation_now=$(date +%s)" \
+            -drive "file=$img,format=qcow2,if=none,id=disk" \
+            -device "virtio-blk-$virtio_transport,drive=disk" \
+            -device "virtio-net-$virtio_transport,netdev=net0" \
+            -netdev "user,id=net0,hostfwd=tcp:127.0.0.1:${guest_port}-:22" \
+            -display none -serial none \
+            -device "virtio-balloon-$virtio_transport" "${share_arguments[@]}" &>"$qemu_log" &
+        qemu_pid=$!  # $! is the PID of the last backgrounded command, here the QEMU above
 
-    trap 'reset_term; stop_instance "'"$state_file"'"; rm -f "'"$qemu_log"'"' EXIT  # runs on any exit (success, error, or Ctrl-C) to guarantee cleanup
+        printf "%s\t%s\t%s\n" "$qemu_pid" "$guest_port" "$PWD" > "$state_file"
 
-    printf "Starting VM [$id]"
-    until ssh_guest -o ConnectTimeout=1 -o BatchMode=yes "$guest_user@localhost" true 2>/dev/null; do
-        kill -0 "$qemu_pid" 2>/dev/null || { echo; echo "QEMU exited before SSH was reachable:" >&2; cat "$qemu_log" >&2; exit 1; }
-        printf "."; sleep 1
+        trap 'reset_term; stop_instance "'"$state_file"'"; rm -f "'"$qemu_log"'"' EXIT  # runs on any exit (success, error, or Ctrl-C) to guarantee cleanup
+
+        printf "Starting VM [$id]"
+        qemu_died=""
+        until ssh_error=$(ssh_guest -o ConnectTimeout=1 -o BatchMode=yes "$guest_user@localhost" true 2>&1); do
+            grep -q "Permission denied" <<< "$ssh_error" && { echo
+                echo "The guest rejected our SSH key. Image '$tag' was baked with a different key than $keys_dir/vm_key." >&2
+                echo "Rebuild it: shellformation rmi $tag && shellformation build -f <config>.cloud-init.yaml" >&2
+                exit 1; }
+            kill -0 "$qemu_pid" 2>/dev/null || { qemu_died=1; break; }
+            printf "."; sleep 1
+        done
+        [[ -z "$qemu_died" ]] && { echo " ready"; break; }
+        echo
+        # Retries if the port gets stolen. It only breaks QEMU on Linux, on macOS the later bind wins.
+        if [[ "$launch_attempt" -lt 3 ]] && grep -qiE "could not set up host forwarding|address already in use" "$qemu_log"; then
+            echo "SSH port $guest_port was taken before QEMU could bind it, retrying with a new one" >&2
+            rm -f "$qemu_log" "$state_file"
+            continue
+        fi
+        echo "QEMU exited before SSH was reachable:" >&2
+        cat "$qemu_log" >&2
+        exit 1
     done
-    echo " ready"
 
     for mount in "${mounts[@]}"; do
         local guest_path tag read_only mount_options guest_path_quoted

@@ -151,6 +151,114 @@ section "1.2. GPG signature check on Ubuntu's checksums"
 section_seconds=0
 check "build warns and still succeeds when gpg is hidden from PATH" "" -- gpg_missing_warns_and_still_builds
 
+on_linux() { [[ "$(uname -s)" == "Linux" ]]; }
+
+install_port_thief() {
+    local shim_dir; shim_dir=$(mktemp -d)
+    local steal_token; steal_token=$(mktemp)
+    local steal_log; steal_log=$(mktemp)
+    cat > "$shim_dir/python3" <<'SHIM'
+#!/usr/bin/env bash
+if [[ "$1" == "-c" && "$2" == *"s.bind(('',0))"* && -e "$STEAL_TOKEN" ]]; then
+    rm -f "$STEAL_TOKEN"
+    port=$("$REAL_PYTHON3" "$@")
+    confirm=$(mktemp -u); mkfifo "$confirm"
+    "$REAL_PYTHON3" -c "
+import socket, time
+s = socket.socket()
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(('127.0.0.1', $port))
+s.listen(1)
+open('$confirm', 'w').write('x')
+time.sleep(5)
+" </dev/null >/dev/null 2>&1 &  # redirected, or the caller's port=$(...) waits for the thief to exit and the port is free again
+    disown
+    read -r _ < "$confirm"  # blocks until the thief's own bind() has actually completed
+    rm -f "$confirm"
+    echo "stole $port" >> "$STEAL_LOG"
+    echo "$port"
+    exit 0
+fi
+exec "$REAL_PYTHON3" "$@"
+SHIM
+    chmod +x "$shim_dir/python3"
+    echo "$shim_dir"
+    echo "$steal_token"
+    echo "$steal_log"
+}
+
+port_theft_recovers_on_build() {
+    local shim_dir steal_token steal_log
+    { read -r shim_dir; read -r steal_token; read -r steal_log; } < <(install_port_thief)
+    local out rc=0
+    out=$(REAL_PYTHON3="$(command -v python3)" STEAL_TOKEN="$steal_token" STEAL_LOG="$steal_log" PATH="$shim_dir:$PATH" \
+        shellformation build -f "$repo_root/examples/test.cloud-init.yaml" -t port-theft-build-test 2>&1) || rc=$?
+    local stole; stole=$(cat "$steal_log" 2>/dev/null)
+    shellformation rmi port-theft-build-test &>/dev/null
+    rm -rf "$shim_dir"; rm -f "$steal_token" "$steal_log"
+    echo "rc=$rc stole=[$stole]"  # shown on failure
+    echo "$out"  # shown on failure
+    [[ -n "$stole" ]] && [[ $rc -eq 0 ]] && grep -qF "Done, " <<< "$out" || return 1
+    # "unusable, retrying" is direct proof the retry fired, only demandable on Linux
+    ! on_linux || grep -qF "unusable, retrying" <<< "$out"
+}
+
+echo -e "${DIM}Section took $(format_duration "$section_seconds")${RESET}"
+section "1.3. Ephemeral port theft (build's seed server)"
+section_seconds=0
+check "build survives a stolen seed-server port" "" -- port_theft_recovers_on_build
+
+# reset_term must undo every terminal mode a stuck/killed TUI guest command can leave behind.
+reset_term_clears_stuck_tui_modes() {
+    local synth tracker out verdict rc
+    synth=$(mktemp); tracker=$(mktemp)
+    cat > "$synth" << 'EOF'
+source "$1/shellformation.sh" --help &>/dev/null
+# Simulates a TUI that entered these modes and died before undoing them.
+printf '\033[?1049h\033[?1000h\033[?1002h\033[?1003h\033[?1006h\033[?1004h\033[?2004h\033[?25l\033=\033[?7l\033[5;10r\033(0\033[1;31m'
+reset_term
+EOF
+    cat > "$tracker" << 'EOF'
+import re, sys
+data = sys.stdin.buffer.read()
+# (name, mode a stuck TUI can leave set, what reset_term must restore it to)
+modes = [
+    ("alt screen",          rb"\x1b\[\?1049h", rb"\x1b\[\?1049l"),
+    ("mouse x10",            rb"\x1b\[\?1000h", rb"\x1b\[\?1000l"),
+    ("mouse btn-event",      rb"\x1b\[\?1002h", rb"\x1b\[\?1002l"),
+    ("mouse any-event",      rb"\x1b\[\?1003h", rb"\x1b\[\?1003l"),
+    ("mouse sgr",            rb"\x1b\[\?1006h", rb"\x1b\[\?1006l"),
+    ("focus reporting",      rb"\x1b\[\?1004h", rb"\x1b\[\?1004l"),
+    ("bracketed paste",      rb"\x1b\[\?2004h", rb"\x1b\[\?2004l"),
+    ("hidden cursor",        rb"\x1b\[\?25l",   rb"\x1b\[\?25h"),
+    ("app keypad",           rb"\x1b=",         rb"\x1b>"),
+    ("autowrap off",         rb"\x1b\[\?7l",    rb"\x1b\[\?7h"),
+    ("narrow scroll region", rb"\x1b\[\d+;\d+r", rb"\x1b\[r"),
+    ("line-draw charset",    rb"\x1b\(0",       rb"\x1b\(B"),
+]
+stuck = []
+for name, bad, good in modes:
+    last_bad = max([m.start() for m in re.finditer(bad, data)], default=-1)
+    if last_bad == -1:
+        continue
+    last_good = max([m.start() for m in re.finditer(good, data)], default=-1)
+    if last_good <= last_bad:
+        stuck.append(name)
+print(("STUCK: " + ", ".join(stuck)) if stuck else "all modes restored")
+sys.exit(1 if stuck else 0)
+EOF
+    out=$(run_under_pty bash "$synth" "$repo_root")
+    verdict=$(printf '%s' "$out" | python3 "$tracker"); rc=$?
+    rm -f "$synth" "$tracker"
+    echo "$verdict"  # shown on failure
+    return "$rc"
+}
+
+echo -e "${DIM}Section took $(format_duration "$section_seconds")${RESET}"
+section "1.4. reset_term clears stuck TUI terminal modes"
+section_seconds=0
+check "reset_term restores alt screen, mouse, paste, cursor, keypad, scroll region, charset" "" -- reset_term_clears_stuck_tui_modes
+
 echo -e "${DIM}Section took $(format_duration "$section_seconds")${RESET}"
 section "2. Corrupted-download retry"
 section_seconds=0
@@ -333,6 +441,65 @@ section "6.2. Interrupting run mid-boot cleans up"
 section_seconds=0
 check "Ctrl-C during boot-wait leaves no orphaned qemu_log" "" -- run_interrupt_during_boot_cleans_up
 
+port_theft_recovers_on_run() {
+    local shim_dir steal_token steal_log
+    { read -r shim_dir; read -r steal_token; read -r steal_log; } < <(install_port_thief)
+    local out_file; out_file=$(mktemp)
+    REAL_PYTHON3="$(command -v python3)" STEAL_TOKEN="$steal_token" STEAL_LOG="$steal_log" PATH="$shim_dir:$PATH" \
+        shellformation run test -- echo PORT_THEFT_RUN_OK &>"$out_file" &
+    local run_pid=$! waited=0 hung=""
+    while kill -0 "$run_pid" 2>/dev/null && [[ $waited -lt 60 ]]; do sleep 1; ((++waited)); done
+    if kill -0 "$run_pid" 2>/dev/null; then  # bounded: a stolen port left unhandled might never resolve
+        hung="yes"
+        kill -TERM "$run_pid" 2>/dev/null
+        sleep 2
+        kill -9 "$run_pid" 2>/dev/null
+    fi
+    wait "$run_pid" 2>/dev/null
+    shellformation stop --all &>/dev/null
+    local out stole; out=$(cat "$out_file"); stole=$(cat "$steal_log" 2>/dev/null)
+    rm -f "$out_file" "$steal_token" "$steal_log"; rm -rf "$shim_dir"
+    echo "hung=$hung waited=${waited}s stole=[$stole]"  # shown on failure
+    echo "$out"  # shown on failure
+    [[ -z "$hung" ]] && [[ -n "$stole" ]] && grep -qF "PORT_THEFT_RUN_OK" <<< "$out" || return 1
+    # "retrying with a new one" is direct proof the retry fired, only demandable on Linux
+    ! on_linux || grep -qF "retrying with a new one" <<< "$out"
+}
+
+echo -e "${DIM}Section took $(format_duration "$section_seconds")${RESET}"
+section "6.3. Ephemeral port theft (run's SSH forward)"
+section_seconds=0
+check "run survives a stolen hostfwd port" "" -- port_theft_recovers_on_run
+
+stale_key_fails_loudly() {
+    mv "$SHELLFORMATION_DATA/keys/vm_key" "$SHELLFORMATION_DATA/keys/vm_key.orig"
+    mv "$SHELLFORMATION_DATA/keys/vm_key.pub" "$SHELLFORMATION_DATA/keys/vm_key.pub.orig"
+    ssh-keygen -t ed25519 -f "$SHELLFORMATION_DATA/keys/vm_key" -N "" -C "shellformation" -q
+    local out_file; out_file=$(mktemp)
+    shellformation run test -- true &>"$out_file" &
+    local run_pid=$! waited=0 hung=""
+    while kill -0 "$run_pid" 2>/dev/null && [[ $waited -lt 60 ]]; do sleep 1; ((++waited)); done
+    if kill -0 "$run_pid" 2>/dev/null; then  # bounded: an undetected mismatch would wait forever
+        hung="yes"
+        kill -TERM "$run_pid" 2>/dev/null
+        sleep 2
+        kill -9 "$run_pid" 2>/dev/null
+    fi
+    local rc=0; wait "$run_pid" 2>/dev/null || rc=$?
+    mv -f "$SHELLFORMATION_DATA/keys/vm_key.orig" "$SHELLFORMATION_DATA/keys/vm_key"
+    mv -f "$SHELLFORMATION_DATA/keys/vm_key.pub.orig" "$SHELLFORMATION_DATA/keys/vm_key.pub"
+    shellformation stop --all &>/dev/null
+    local out; out=$(cat "$out_file"); rm -f "$out_file"
+    echo "hung=$hung rc=$rc waited=${waited}s"  # shown on failure
+    echo "$out"  # shown on failure
+    [[ -z "$hung" ]] && [[ $rc -ne 0 ]] && grep -qF "rejected our SSH key" <<< "$out"
+}
+
+echo -e "${DIM}Section took $(format_duration "$section_seconds")${RESET}"
+section "6.4. A key mismatch with the image fails loudly, not an endless wait"
+section_seconds=0
+check "run against a stale baked-in key gives a clean error" "" -- stale_key_fails_loudly
+
 ram_cpus_apply() {
     local out cpus mem
     out=$(SHELLFORMATION_RAM=4G SHELLFORMATION_CPUS=4 shellformation run test -- sh -c 'nproc; free -m | grep Mem: | tr -s " " | cut -d" " -f2' | tr -d '\r')
@@ -357,3 +524,5 @@ section_seconds=0
 check "make nuke-images empties the images dir" "" -- nuke_images_empties
 
 e2e_summary
+
+on_linux || { echo; warning "On macOS a stolen port breaks nothing, so the port retry code never runs there. Run 'make test' on Linux to test it."; }

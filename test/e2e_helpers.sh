@@ -24,6 +24,31 @@ real_images="$HOME/.shellformation/images"
 
 shellformation() { "$repo_root/shellformation.sh" "$@"; }
 
+# Spawns "$@" under a real pty and prints every raw byte it wrote to the terminal, unlike a plain $(...) capture.
+run_under_pty() {
+    TERM=xterm-256color python3 - "$@" <<'PYEOF'
+import os, pty, subprocess, select, sys
+master, slave = pty.openpty()
+p = subprocess.Popen(sys.argv[1:], stdin=slave, stdout=slave, stderr=slave, close_fds=True)
+os.close(slave)
+data = b""
+while True:
+    r, _, _ = select.select([master], [], [], 1.0)
+    if master in r:
+        try:
+            chunk = os.read(master, 65536)
+        except OSError:
+            break
+        if not chunk:
+            break
+        data += chunk
+    elif p.poll() is not None:
+        break
+p.wait()
+sys.stdout.buffer.write(data)
+PYEOF
+}
+
 # Reaps leftovers from a SIGKILLed run, tells dead apart from still-running by PID.
 reap_stale_runs() {
     local dir pid
