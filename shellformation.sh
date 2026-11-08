@@ -198,12 +198,11 @@ cmd_build() {
     fetch_verified "$kernel_url" "$kernel_path" "$unpacked_sums_url"
     fetch_verified "$initrd_url" "$initrd_path" "$unpacked_sums_url"
 
-    cp "$src" "$img"
-    qemu-img resize "$img" "$SHELLFORMATION_DISK_SIZE" 2>/dev/null
-
-    local tmpdir key port http_pid="" now qemu_status=0 seed_attempt
+    local tmpdir key port http_pid="" now qemu_status=0 seed_attempt partial="$img.partial"  # renamed to $img only on success
     tmpdir=$(mktemp -d)
-    trap 'reset_term; rm -rf "'"$tmpdir"'"' EXIT  # value baked in, not a reference: see cmd_run's trap
+    trap 'reset_term; rm -rf "'"$tmpdir"'" "'"$partial"'"' EXIT  # value baked in, not a reference: see cmd_run's trap
+    cp "$src" "$partial"
+    qemu-img resize "$partial" "$SHELLFORMATION_DISK_SIZE" 2>/dev/null
     key=$(cat "$keys_dir/vm_key.pub")
     now=$(date +%s)
 
@@ -264,7 +263,7 @@ BASE
         http_pid=""
     done
     [[ -n "$http_pid" ]] || { echo "Could not start the cloud-init seed server, its port kept getting taken by another process" >&2; exit 1; }
-    trap 'reset_term; kill '"$http_pid"' 2>/dev/null; wait '"$http_pid"' 2>/dev/null || true; rm -rf "'"$tmpdir"'"' EXIT
+    trap 'reset_term; kill '"$http_pid"' 2>/dev/null; wait '"$http_pid"' 2>/dev/null || true; rm -rf "'"$tmpdir"'" "'"$partial"'"' EXIT
 
     echo "Provisioning VM (a few minutes)..."
     # seed URL on the kernel cmdline (microvm has no SMBIOS)
@@ -273,7 +272,7 @@ BASE
     "$qemu_bin" "${sandbox[@]+"${sandbox[@]}"}" "${machine[@]}" "${acceleration[@]}" -m "$SHELLFORMATION_RAM" -smp "$SHELLFORMATION_CPUS" \
         -kernel "$kernel_path" -initrd "$initrd_path" \
         -append "$kernel_append $seed_arg" \
-        -drive "file=$img,format=qcow2,if=none,id=disk" \
+        -drive "file=$partial,format=qcow2,if=none,id=disk" \
         -device "virtio-blk-$virtio_transport,drive=disk" \
         -device "virtio-net-$virtio_transport,netdev=net0" -netdev user,id=net0 \
         -nographic 2>&1 | tee "$log"  # tee: still shown live, kept on disk to check cloud-init's own outcome below
@@ -282,9 +281,10 @@ BASE
     # QEMU exiting 0 only means our forced poweroff ran, not that provisioning inside the guest succeeded
     # ModemManager has no modem to find on a microVM and always fails harmlessly, everything else is real
     if grep -E '\[FAILED\]|Failed to (run|start) ' "$log" | grep -qv 'ModemManager\.service'; then
-        echo "Provisioning failed inside the guest, see $log for which step. $img was still written: inspect it with 'shellformation run $tag', or discard it with 'shellformation rmi $tag'." >&2
+        echo "Provisioning failed inside the guest, see $log for which step. No image was kept." >&2
         exit 1
     fi
+    mv "$partial" "$img"
     echo "Done, $img ready (tag: $tag)."
 }
 

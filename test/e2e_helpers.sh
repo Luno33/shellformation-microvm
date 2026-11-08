@@ -24,6 +24,17 @@ real_images="$HOME/.shellformation/images"
 
 shellformation() { "$repo_root/shellformation.sh" "$@"; }
 
+on_linux() { [[ "$(uname -s)" == "Linux" ]]; }
+
+# TCP addresses process $1 listens on. ss on Linux (lsof is often missing there), lsof on macOS (no ss there).
+listen_addresses() {
+    if on_linux; then
+        ss -Hltnp | grep "pid=$1," | awk '{print $4}'  # $4: local address, $5 is always 0.0.0.0:*
+    else
+        lsof -Pan -p "$1" -i tcp -sTCP:LISTEN 2>/dev/null
+    fi
+}
+
 # Spawns "$@" under a real pty and prints every raw byte it wrote to the terminal, unlike a plain $(...) capture.
 run_under_pty() {
     TERM=xterm-256color python3 - "$@" <<'PYEOF'

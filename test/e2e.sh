@@ -113,7 +113,7 @@ seed_server_binds_loopback_only() {
         done
         sleep 1
     done
-    [[ -n "$http_pid" ]] && listen=$(lsof -Pan -p "$http_pid" -i tcp -sTCP:LISTEN 2>/dev/null)
+    [[ -n "$http_pid" ]] && listen=$(listen_addresses "$http_pid")
     echo "http_pid=$http_pid listen=[$listen]"  # shown on failure
     wait "$build_pid" 2>/dev/null
     shellformation rmi bind-test &>/dev/null
@@ -161,8 +161,6 @@ echo -e "${DIM}Section took $(format_duration "$section_seconds")${RESET}"
 section "1.2. GPG signature check on Ubuntu's checksums"
 section_seconds=0
 check "build warns and still succeeds when gpg is hidden from PATH" "" -- gpg_missing_warns_and_still_builds
-
-on_linux() { [[ "$(uname -s)" == "Linux" ]]; }
 
 install_port_thief() {
     local shim_dir; shim_dir=$(mktemp -d)
@@ -289,14 +287,15 @@ seed_server_cleaned_up_after_failure() {
 runcmd:
   - [ systemctl, start, shellformation-test-missing.service ]
 YAML
-    local before after rc=0
+    local before after rc=0 leftover
     before=$(pgrep -f 'http\.server' | sort)
     shellformation build -f "$bad_config" -t build-fail-test &>/dev/null || rc=$?
     after=$(pgrep -f 'http\.server' | sort)
+    leftover=$(ls "$SHELLFORMATION_DATA/images/" | grep '^build-fail-test\.qcow2')  # the image or its .partial
     shellformation rmi build-fail-test &>/dev/null
-    echo "rc=$rc before=[$before] after=[$after]"  # shown on failure
+    echo "rc=$rc before=[$before] after=[$after] leftover=[$leftover]"  # shown on failure
     # non-zero rc proves the guest-provisioning-failed path actually ran
-    [[ $rc -ne 0 && "$after" == "$before" ]]
+    [[ $rc -ne 0 && "$after" == "$before" && -z "$leftover" ]]
 }
 
 mime_boundary_collision_cleans_up_tmpdir() {
@@ -315,7 +314,7 @@ mime_boundary_collision_cleans_up_tmpdir() {
 echo -e "${DIM}Section took $(format_duration "$section_seconds")${RESET}"
 section "3. Build-failure cleanup"
 section_seconds=0
-check "failed build leaves no orphaned seed server" "" -- seed_server_cleaned_up_after_failure
+check "failed build leaves no orphaned seed server and no image" "" -- seed_server_cleaned_up_after_failure
 check "MIME boundary collision cleans up its tmpdir" "" -- mime_boundary_collision_cleans_up_tmpdir
 
 entrypoint_execs() {
@@ -435,7 +434,7 @@ check "ssh reaches a running instance" "SSH_OK" -- shellformation ssh "$id1" ech
 hostfwd_binds_loopback_only() {
     local id="$1" pid listen
     pid=$(cut -f1 "$SHELLFORMATION_DATA/instances/${id}.state")
-    listen=$(lsof -Pan -p "$pid" -i tcp -sTCP:LISTEN 2>/dev/null)
+    listen=$(listen_addresses "$pid")
     echo "pid=$pid listen=[$listen]"  # shown on failure
     grep -q '127\.0\.0\.1:' <<< "$listen" && ! grep -qE '(\*|0\.0\.0\.0):' <<< "$listen"
 }
