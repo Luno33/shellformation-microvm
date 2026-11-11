@@ -267,6 +267,15 @@ echo -e "${DIM}Section took $(format_duration "$section_seconds")${RESET}"
 section "1.4. reset_term clears stuck TUI terminal modes"
 section_seconds=0
 check "reset_term restores alt screen, mouse, paste, cursor, keypad, scroll region, charset" "" -- reset_term_clears_stuck_tui_modes
+reset_term_keeps_cursor_in_place() {
+    bash -c 'source "$1/shellformation.sh" --help &>/dev/null; reset_term' _ "$repo_root" | python3 -c '
+import sys
+d = sys.stdin.buffer.read()
+# Without a \x1b7 (save cursor) first, 1049l restores an old cursor position and a scroll region reset homes it
+bare = d.replace(b"\x1b7\x1b[?1049l", b"").replace(b"\x1b7\x1b[r\x1b8", b"")
+sys.exit(1 if b"\x1b[?1049l" in bare or b"\x1b[r" in bare else 0)'
+}
+check "reset_term never moves the cursor" "" -- reset_term_keeps_cursor_in_place
 
 echo -e "${DIM}Section took $(format_duration "$section_seconds")${RESET}"
 section "2. Corrupted-download retry"
@@ -417,7 +426,7 @@ section "6. Instance management"
 section_seconds=0
 t0=$(date +%s)
 bg_pids=()
-for i in 1 2; do shellformation run test -- sleep 120 & bg_pids+=("$!"); done
+for i in 1 2; do shellformation run test -- sleep 120 &>"$SHELLFORMATION_DATA/bg-$i.log" & bg_pids+=("$!"); done  # to files, not the terminal: shown on failure, deleted with the test data
 n=0
 for _ in $(seq 30); do
     n=$(shellformation list | tail -n +2 | grep -c .)
@@ -427,7 +436,7 @@ done
 test_seconds=$(( $(date +%s) - t0 ))
 section_seconds=$((section_seconds + test_seconds))
 total_seconds=$((total_seconds + test_seconds))
-[[ "$n" -eq 2 ]] && record_pass "two concurrent instances listed" || record_fail "two concurrent instances listed" "saw $n instance(s)"
+[[ "$n" -eq 2 ]] && record_pass "two concurrent instances listed" || record_fail "two concurrent instances listed" "saw $n instance(s)$(for f in "$SHELLFORMATION_DATA"/bg-*.log; do printf "\n--- %s\n" "$f"; cat "$f"; done)"
 id1=$(shellformation list | tail -n +2 | awk 'NR==1{print $1}')
 id2=$(shellformation list | tail -n +2 | awk 'NR==2{print $1}')
 check "ssh reaches a running instance" "SSH_OK" -- shellformation ssh "$id1" echo SSH_OK

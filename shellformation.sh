@@ -71,7 +71,8 @@ ubuntu_signing_fingerprint="D2EB44626FDDC30B513D5BB71A5D6C4C7DB87C81"  # "UEC Im
 
 reset_term() {
     stty sane 2>/dev/null || true
-    printf '\033[?1049l\033[?1000l\033[?1002l\033[?1003l\033[?1006l\033[?1004l\033[?2004l\033[?25h\033>\033[?7h\033[r\033(B\033[0m\r\n' 2>/dev/null || true
+    # Never moves the cursor: \0337 (save cursor) before 1049l, and around the scroll region reset
+    printf '\0337\033[?1049l\033[?1000l\033[?1002l\033[?1003l\033[?1006l\033[?1004l\033[?2004l\033[?25h\033>\033[?7h\0337\033[r\0338\033(B\033[0m\r\n' 2>/dev/null || true
 }
 
 # Optional GPG (GNU Privacy Guard) signature check on Ubuntu's checksums, see docs/supply-chain.md
