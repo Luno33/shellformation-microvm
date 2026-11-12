@@ -13,7 +13,7 @@ echo "Time to go grab a coffee."
 
 help_has_env_and_flags() {
     local out; out=$(shellformation --help)
-    for s in SHELLFORMATION_RAM SHELLFORMATION_CPUS SHELLFORMATION_DISK_SIZE -v, --volume -e, --env; do
+    for s in SHELLFORMATION_RAM SHELLFORMATION_CPUS SHELLFORMATION_DISK_SIZE SHELLFORMATION_BOOT_TIMEOUT -v, --volume -e, --env; do
         grep -qF -- "$s" <<< "$out" || return 1
     done
 }
@@ -513,11 +513,21 @@ run_interrupt_cleans_up() {  # $1: seconds into run to interrupt
 }
 
 echo -e "${DIM}Section took $(format_duration "$section_seconds")${RESET}"
-section "6.2. Interrupting run mid-boot cleans up"
+section "6.2. run cleans up after itself, also when interrupted"
 section_seconds=0
 for delay in 0.1 0.3 0.5 1; do  # several moments, to hit before and after the state file exists
     check "Ctrl-C ${delay}s into run leaves no QEMU and no log" "" -- run_interrupt_cleans_up "$delay"
 done
+normal_run_cleans_up() {
+    local tmp="${TMPDIR:-/tmp}" before after left
+    before=$(find "$tmp" -maxdepth 1 -name 'tmp.*' 2>/dev/null | sort)
+    shellformation run test -- true &>/dev/null
+    after=$(find "$tmp" -maxdepth 1 -name 'tmp.*' 2>/dev/null | sort)
+    left=$(pgrep -f "$SHELLFORMATION_DATA/images/test.qcow2")
+    echo "before=[$before] after=[$after] qemu_left=[$left]"  # shown on failure
+    [[ "$after" == "$before" && -z "$left" ]]
+}
+check "a normal run leaves no QEMU and no log" "" -- normal_run_cleans_up
 
 port_theft_recovers_on_run() {
     local shim_dir steal_token steal_log
@@ -591,6 +601,17 @@ echo -e "${DIM}Section took $(format_duration "$section_seconds")${RESET}"
 section "7. Env var overrides"
 section_seconds=0
 check "SHELLFORMATION_RAM/CPUS apply to the guest" "" -- ram_cpus_apply
+boot_timeout_fails_with_console() {
+    local out rc=0 left
+    out=$(SHELLFORMATION_BOOT_TIMEOUT=1 shellformation run test -- true 2>&1) || rc=$?  # 1s: no VM is reachable that fast
+    left=$(pgrep -f "$SHELLFORMATION_DATA/images/test.qcow2")
+    echo "rc=$rc qemu_left=[$left]"; echo "$out"  # shown on failure
+    # the lines after the error must be real guest console output: kernel timestamps or systemd
+    [[ $rc -ne 0 && -z "$left" ]] && sed -n '/Last guest console lines:/,$p' <<< "$out" | grep -qE '\[ *[0-9]+\.[0-9]+\]|\[  OK  \]|systemd'
+}
+check "a boot over SHELLFORMATION_BOOT_TIMEOUT fails, shows the guest console, leaves no QEMU" "" -- boot_timeout_fails_with_console
+run_with_bad_boot_timeout() { SHELLFORMATION_BOOT_TIMEOUT=2m shellformation run test -- true; }
+check "a non-numeric SHELLFORMATION_BOOT_TIMEOUT is rejected" "must be whole seconds" -- run_with_bad_boot_timeout
 
 nuke_images_empties() {
     make -C "$repo_root" nuke-images SHELLFORMATION_DATA="$SHELLFORMATION_DATA" >/dev/null

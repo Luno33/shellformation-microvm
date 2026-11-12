@@ -81,6 +81,8 @@ Defaults are 2 GB RAM, 2 CPUs, and 10 GB disk. Override per invocation with envi
 SHELLFORMATION_RAM=4G SHELLFORMATION_CPUS=4 SHELLFORMATION_DISK_SIZE=20G shellformation run opencode
 ```
 
+`run` gives up if the VM is not reachable within 120 seconds and shows the guest's last console lines. Change the limit with `SHELLFORMATION_BOOT_TIMEOUT=<seconds>`.
+
 To change defaults permanently, edit the values at the top of `shellformation.sh`.
 
 ### Shared directories

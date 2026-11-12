@@ -12,6 +12,7 @@ SHELLFORMATION_RAM="${SHELLFORMATION_RAM:-2G}"
 SHELLFORMATION_CPUS="${SHELLFORMATION_CPUS:-2}"
 guest_user="dev"
 SHELLFORMATION_DISK_SIZE="${SHELLFORMATION_DISK_SIZE:-10G}"
+SHELLFORMATION_BOOT_TIMEOUT="${SHELLFORMATION_BOOT_TIMEOUT:-120}"
 images_dir="$SHELLFORMATION_DATA/images"
 instances_dir="$SHELLFORMATION_DATA/instances"
 keys_dir="$SHELLFORMATION_DATA/keys"
@@ -344,6 +345,7 @@ cmd_run() {
     require_tools "$qemu_bin" ssh python3
     [[ -n "${1:-}" ]] || { echo "Usage: shellformation run <image> [-v <host>:<guest>[:ro]]... [-e KEY=VALUE]... [cmd...]" >&2; exit 1; }
     validate_tag "$1"
+    [[ "$SHELLFORMATION_BOOT_TIMEOUT" =~ ^[0-9]+$ ]] || { echo "SHELLFORMATION_BOOT_TIMEOUT must be whole seconds, got: $SHELLFORMATION_BOOT_TIMEOUT" >&2; exit 1; }
     local tag="$1"
     local img="$images_dir/$tag.qcow2"
     [[ -f "$img" ]] || { echo "Unknown image '$tag', build it first: shellformation build -f <name>.cloud-init.yaml" >&2; exit 1; }
@@ -389,34 +391,38 @@ cmd_run() {
         ((++index))
     done
 
-    local launch_attempt qemu_pid ssh_error qemu_died
-    qemu_log=""  # not local: the EXIT trap reads it after cmd_run has returned
-    trap 'reset_term; [[ ! -f "'"$state_file"'" ]] || stop_instance "'"$state_file"'"; kill $(jobs -p) 2>/dev/null || true; rm -f "$qemu_log"' EXIT  # set before QEMU starts, so a Ctrl-C at any moment still stops it
+    local launch_attempt qemu_pid ssh_error qemu_died boot_start
+    qemu_log="" console_log=""  # not local: the EXIT trap reads them after cmd_run has returned
+    trap 'reset_term; [[ ! -f "'"$state_file"'" ]] || stop_instance "'"$state_file"'"; kill $(jobs -p) 2>/dev/null || true; rm -f "$qemu_log" "$console_log"' EXIT  # set before QEMU starts, so a Ctrl-C at any moment still stops it
     for launch_attempt in 1 2 3; do
         guest_port=$(pick_free_port)
 
         # backgrounded with the shell's '&', not a QEMU-side fork, which the sandbox below denies (docs/qemu-machines-and-boot.md)
-        qemu_log=$(mktemp)
+        qemu_log=$(mktemp); console_log=$(mktemp)
         "$qemu_bin" "${sandbox[@]+"${sandbox[@]}"}" "${machine[@]}" "${acceleration[@]}" -m "$SHELLFORMATION_RAM" -smp "$SHELLFORMATION_CPUS" -snapshot \
             -kernel "$kernel_path" -initrd "$initrd_path" -append "$kernel_append shellformation_now=$(date +%s)" \
             -drive "file=$img,format=qcow2,if=none,id=disk" \
             -device "virtio-blk-$virtio_transport,drive=disk" \
             -device "virtio-net-$virtio_transport,netdev=net0" \
             -netdev "user,id=net0,hostfwd=tcp:127.0.0.1:${guest_port}-:22" \
-            -display none -serial none \
+            -display none -serial "file:$console_log" \
             -device "virtio-balloon-$virtio_transport" "${share_arguments[@]}" &>"$qemu_log" &
         qemu_pid=$!  # $! is the PID of the last backgrounded command, here the QEMU above
 
         printf "%s\t%s\t%s\n" "$qemu_pid" "$guest_port" "$PWD" > "$state_file"
 
         printf "Starting VM [$id]"
-        qemu_died=""
+        qemu_died="" boot_start=$SECONDS
         until ssh_error=$(ssh_guest -o ConnectTimeout=1 -o BatchMode=yes "$guest_user@localhost" true 2>&1); do
             grep -q "Permission denied" <<< "$ssh_error" && { echo
                 echo "The guest rejected our SSH key. Image '$tag' was baked with a different key than $keys_dir/vm_key." >&2
                 echo "Rebuild it: shellformation rmi $tag && shellformation build -f <config>.cloud-init.yaml" >&2
                 exit 1; }
             kill -0 "$qemu_pid" 2>/dev/null || { qemu_died=1; break; }
+            (( SECONDS - boot_start < SHELLFORMATION_BOOT_TIMEOUT )) || { echo
+                echo "The VM did not become reachable within ${SHELLFORMATION_BOOT_TIMEOUT}s (SHELLFORMATION_BOOT_TIMEOUT). Last guest console lines:" >&2
+                tail -n 20 "$console_log" >&2
+                exit 1; }
             printf "."; sleep 1
         done
         [[ -z "$qemu_died" ]] && { echo " ready"; break; }
@@ -424,7 +430,7 @@ cmd_run() {
         # Retries if the port gets stolen. It only breaks QEMU on Linux, on macOS the later bind wins.
         if [[ "$launch_attempt" -lt 3 ]] && grep -qiE "could not set up host forwarding|address already in use" "$qemu_log"; then
             echo "SSH port $guest_port was taken before QEMU could bind it, retrying with a new one" >&2
-            rm -f "$qemu_log" "$state_file"
+            rm -f "$qemu_log" "$console_log" "$state_file"
             continue
         fi
         echo "QEMU exited before SSH was reachable:" >&2
@@ -450,10 +456,6 @@ cmd_run() {
     else
         ssh_guest -tt "$guest_user@localhost" "cd $working_directory_quoted; ${env_cmds}[ -x /etc/shellformation/entrypoint ] && exec /etc/shellformation/entrypoint || exec \${SHELL:-/bin/bash} -l" || true
     fi
-
-    trap - EXIT  # clear the trap set above
-    reset_term
-    stop_instance "$state_file"
 }
 
 case "${1:-}" in
@@ -486,10 +488,11 @@ Usage: shellformation [command]
 
 Environment variables:
 
-  SHELLFORMATION_RAM         Guest RAM, e.g. 4G (default: 2G)
-  SHELLFORMATION_CPUS        Guest vCPU count (default: 2)
-  SHELLFORMATION_DISK_SIZE   Guest disk size, set once at build time (default: 10G)
-  SHELLFORMATION_DATA        Where images, instances and the VM key live (default: ~/.shellformation)
+  SHELLFORMATION_RAM           Guest RAM, e.g. 4G (default: 2G)
+  SHELLFORMATION_CPUS          Guest vCPU count (default: 2)
+  SHELLFORMATION_DISK_SIZE     Guest disk size, set once at build time (default: 10G)
+  SHELLFORMATION_BOOT_TIMEOUT  Seconds run waits for the VM to boot (default: 120)
+  SHELLFORMATION_DATA          Where images, instances and the VM key live (default: ~/.shellformation)
 EOF
         ;;
     build)      shift; cmd_build "$@" ;;
