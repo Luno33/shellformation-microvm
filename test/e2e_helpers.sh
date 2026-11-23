@@ -115,7 +115,7 @@ e2e_setup() {
     if [[ -d "$real_images" ]]; then
         shopt -s nullglob  # empty glob expands to nothing, not its literal text
         for f in "$real_images"/noble-server-cloudimg-*.img "$real_images"/*-vmlinuz-generic "$real_images"/*-initrd-generic; do
-            cp -n "$f" "$SHELLFORMATION_DATA/images/"
+            cp "$f" "$SHELLFORMATION_DATA/images/"
         done
         shopt -u nullglob
     fi
