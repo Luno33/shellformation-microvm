@@ -296,28 +296,30 @@ seed_server_cleaned_up_after_failure() {
 runcmd:
   - [ systemctl, start, shellformation-test-missing.service ]
 YAML
-    local before after rc=0 leftover
-    before=$(pgrep -f 'http\.server' | sort)
-    shellformation build -f "$bad_config" -t build-fail-test &>/dev/null || rc=$?
-    after=$(pgrep -f 'http\.server' | sort)
+    local private_tmp after rc=0 leftover
+    private_tmp=$(mktemp -d)  # the seed server serves a dir under it, so only this build's server matches below
+    TMPDIR="$private_tmp" shellformation build -f "$bad_config" -t build-fail-test &>/dev/null || rc=$?
+    after=$(pgrep -f "http\.server.*--directory $private_tmp/")
     leftover=$(ls "$SHELLFORMATION_DATA/images/" | grep '^build-fail-test\.qcow2')  # the image or its .partial
     shellformation rmi build-fail-test &>/dev/null
-    echo "rc=$rc before=[$before] after=[$after] leftover=[$leftover]"  # shown on failure
+    rm -rf "$private_tmp"
+    echo "rc=$rc after=[$after] leftover=[$leftover]"  # shown on failure
     # non-zero rc proves the guest-provisioning-failed path actually ran
-    [[ $rc -ne 0 && "$after" == "$before" && -z "$leftover" ]]
+    [[ $rc -ne 0 && -z "$after" && -z "$leftover" ]]
 }
 
 mime_boundary_collision_cleans_up_tmpdir() {
     local bad_config="$SHELLFORMATION_DATA/mime-collision.cloud-init.yaml"
     printf '#cloud-config\n# reserved boundary, must trigger the check: --SHELLFORMATIONMIMEBOUNDARY\n' > "$bad_config"
-    local before after out rc=0
-    before=$(find /tmp -maxdepth 1 -name 'tmp.*' 2>/dev/null | sort)  # fails before QEMU starts
-    out=$(shellformation build -f "$bad_config" -t mime-fail-test 2>&1) || rc=$?
-    after=$(find /tmp -maxdepth 1 -name 'tmp.*' 2>/dev/null | sort)
+    local private_tmp after out rc=0
+    private_tmp=$(mktemp -d)  # a private TMPDIR, so tmpdirs of unrelated processes can't show up in the listing
+    out=$(TMPDIR="$private_tmp" shellformation build -f "$bad_config" -t mime-fail-test 2>&1) || rc=$?  # fails before QEMU starts
+    after=$(ls -A "$private_tmp")
     shellformation rmi mime-fail-test &>/dev/null
+    rm -rf "$private_tmp"
     echo "$out"  # shown on failure
-    echo "rc=$rc before=[$before] after=[$after]"  # shown on failure
-    [[ $rc -ne 0 ]] && grep -qF "reserved MIME boundary" <<< "$out" && [[ "$after" == "$before" ]]
+    echo "rc=$rc after=[$after]"  # shown on failure
+    [[ $rc -ne 0 ]] && grep -qF "reserved MIME boundary" <<< "$out" && [[ -z "$after" ]]
 }
 
 echo -e "${DIM}Section took $(format_duration "$section_seconds")${RESET}"
