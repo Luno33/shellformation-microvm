@@ -398,8 +398,10 @@ guest_metadata_is_real_on_host() (
 guest_root_cannot_chown_host_files() (
     fresh_dir /tmp/sf-test-chown
     touch mine
-    shellformation run test -- sudo chown root:root mine 2>&1
-    [[ -O mine ]]
+    local out
+    out=$(shellformation run test -- sh -c 'sudo chown root:root mine; echo CHOWN_TRIED' 2>&1)  # the guest prints CHOWN_TRIED after trying, so a VM that never booted fails here
+    echo "$out"  # shown on failure
+    grep -qF CHOWN_TRIED <<< "$out" && [[ -O mine ]]
 )
 check "guest user has the host user's UID" "" -- guest_uid_matches_host
 check "existing host files are writable, no chown needed" "" -- existing_files_writable_without_chown
@@ -407,17 +409,19 @@ check "guest chmod +x and symlinks are real on the host" "" -- guest_metadata_is
 check "guest root can't chown host files" "" -- guest_root_cannot_chown_host_files
 guest_root_cannot_create_device_files() (
     fresh_dir /tmp/sf-test-mknod
-    shellformation run test -- sudo mknod devnode c 1 3 2>&1  # c 1 3: /dev/null's device numbers
-    [[ ! -e devnode ]]
+    local out
+    out=$(shellformation run test -- sh -c 'sudo mknod devnode c 1 3; echo MKNOD_TRIED' 2>&1)  # tries to create a copy of /dev/null in the shared folder. The guest prints MKNOD_TRIED after trying, so a VM that never booted fails here
+    echo "$out"  # shown on failure
+    grep -qF MKNOD_TRIED <<< "$out" && [[ ! -e devnode ]]
 )
 host_symlink_does_not_leak_outside_files() (
     mkdir -p /tmp/sf-test-outside && echo HOST_SECRET > /tmp/sf-test-outside/secret  # outside every share
     fresh_dir /tmp/sf-test-symlink
     ln -s /tmp/sf-test-outside/secret link
     local out
-    out=$(shellformation run test -- cat link 2>&1)
+    out=$(shellformation run test -- sh -c 'cat link; echo CAT_TRIED' 2>&1)  # the guest prints CAT_TRIED after trying, so a VM that never booted fails here
     echo "$out"  # shown on failure
-    ! grep -qF HOST_SECRET <<< "$out"
+    grep -qF CAT_TRIED <<< "$out" && ! grep -qF HOST_SECRET <<< "$out"
 )
 check "guest root can't create device files on the host" "" -- guest_root_cannot_create_device_files
 check "a project symlink to a host file doesn't leak that file" "" -- host_symlink_does_not_leak_outside_files
@@ -521,13 +525,13 @@ for delay in 0.1 0.3 0.5 1; do  # several moments, to hit before and after the s
     check "Ctrl-C ${delay}s into run leaves no QEMU and no log" "" -- run_interrupt_cleans_up "$delay"
 done
 normal_run_cleans_up() {
-    local tmp="${TMPDIR:-/tmp}" before after left
+    local tmp="${TMPDIR:-/tmp}" before after left rc=0
     before=$(find "$tmp" -maxdepth 1 -name 'tmp.*' 2>/dev/null | sort)
-    shellformation run test -- true &>/dev/null
+    shellformation run test -- true &>/dev/null || rc=$?  # a VM that never booted also leaves nothing behind, so also require run to succeed
     after=$(find "$tmp" -maxdepth 1 -name 'tmp.*' 2>/dev/null | sort)
     left=$(pgrep -f "$SHELLFORMATION_DATA/images/test.qcow2")
-    echo "before=[$before] after=[$after] qemu_left=[$left]"  # shown on failure
-    [[ "$after" == "$before" && -z "$left" ]]
+    echo "rc=$rc before=[$before] after=[$after] qemu_left=[$left]"  # shown on failure
+    [[ $rc -eq 0 && "$after" == "$before" && -z "$left" ]]
 }
 check "a normal run leaves no QEMU and no log" "" -- normal_run_cleans_up
 
