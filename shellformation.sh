@@ -33,8 +33,8 @@ case "$arch" in
         else
             acceleration=(-accel tcg -cpu qemu64)
         fi
-        machine=(-machine microvm,rtc=on)  # rtc=on: correct clock at build
-        virtio_transport="device"  # virtio-mmio: microvm has no PCI
+        machine=(-machine microvm,rtc=on,pcie=on)  # rtc=on keeps the guest clock correct during build. pcie=on adds a PCI bus for the devices below
+        virtio_transport="pci"  # PCI devices signal the CPU directly. With the default (mmio), about 1 boot in 35 froze in testing, see docs/interrupts.md
         ;;
     aarch64|arm64)
         qemu_bin="qemu-system-aarch64"
@@ -55,6 +55,7 @@ case "$arch" in
         exit 1
         ;;
 esac
+virtio_options="in_order=off"  # explicit, so a QEMU default flip can't expose CVE-2026-50626, which needs in-order queues
 
 # Strict seccomp filter, Linux only (see "What the seccomp filter blocks" in docs/qemu-machines-and-boot.md)
 sandbox=()
@@ -275,8 +276,8 @@ BASE
         -kernel "$kernel_path" -initrd "$initrd_path" \
         -append "$kernel_append $seed_arg" \
         -drive "file=$partial,format=qcow2,if=none,id=disk" \
-        -device "virtio-blk-$virtio_transport,drive=disk" \
-        -device "virtio-net-$virtio_transport,netdev=net0" -netdev user,id=net0 \
+        -device "virtio-blk-$virtio_transport,$virtio_options,drive=disk" \
+        -device "virtio-net-$virtio_transport,$virtio_options,netdev=net0" -netdev user,id=net0 \
         -nographic 2>&1 | tee "$log"  # tee: still shown live, kept on disk to check cloud-init's own outcome below
     qemu_status="${PIPESTATUS[0]}"  # PIPESTATUS[0] is QEMU's exit code, not tee's: clean poweroff is 0, non-zero means QEMU failed
     (( qemu_status == 0 )) || { echo "Build VM exited abnormally (status $qemu_status), see $log." >&2; exit "$qemu_status"; }
@@ -371,7 +372,7 @@ cmd_run() {
     # fsdev+device built explicitly so the transport follows the board (docs/qemu-machines-and-boot.md)
     # security_model=none: real host file operations, done as you (docs/qemu-machines-and-boot.md)
     local share_arguments=(-fsdev "local,id=fs-work,path=$PWD,security_model=none"
-              -device "virtio-9p-$virtio_transport,fsdev=fs-work,mount_tag=work")
+              -device "virtio-9p-$virtio_transport,$virtio_options,fsdev=fs-work,mount_tag=work")
     local mounts=("$PWD:$PWD:work:")
 
     local index=0
@@ -386,7 +387,7 @@ cmd_run() {
         local fsdev_options="local,id=fs$index,path=$host_path,security_model=none"
         [[ "$read_only" == "ro" ]] && fsdev_options+=",readonly=on"  # deny writes at the host device, not just the guest mount
         share_arguments+=(-fsdev "$fsdev_options"
-             -device "virtio-9p-$virtio_transport,fsdev=fs$index,mount_tag=vol$index")
+             -device "virtio-9p-$virtio_transport,$virtio_options,fsdev=fs$index,mount_tag=vol$index")
         mounts+=("$host_path:$guest_path:vol$index:$read_only")
         ((++index))
     done
@@ -402,11 +403,11 @@ cmd_run() {
         "$qemu_bin" "${sandbox[@]+"${sandbox[@]}"}" "${machine[@]}" "${acceleration[@]}" -m "$SHELLFORMATION_RAM" -smp "$SHELLFORMATION_CPUS" -snapshot \
             -kernel "$kernel_path" -initrd "$initrd_path" -append "$kernel_append shellformation_now=$(date +%s)" \
             -drive "file=$img,format=qcow2,if=none,id=disk" \
-            -device "virtio-blk-$virtio_transport,drive=disk" \
-            -device "virtio-net-$virtio_transport,netdev=net0" \
+            -device "virtio-blk-$virtio_transport,$virtio_options,drive=disk" \
+            -device "virtio-net-$virtio_transport,$virtio_options,netdev=net0" \
             -netdev "user,id=net0,hostfwd=tcp:127.0.0.1:${guest_port}-:22" \
             -display none -serial "file:$console_log" \
-            -device "virtio-balloon-$virtio_transport" "${share_arguments[@]}" &>"$qemu_log" &
+            -device "virtio-balloon-$virtio_transport,$virtio_options" "${share_arguments[@]}" &>"$qemu_log" &
         qemu_pid=$!  # $! is the PID of the last backgrounded command, here the QEMU above
 
         printf "%s\t%s\t%s\n" "$qemu_pid" "$guest_port" "$PWD" > "$state_file"

@@ -41,7 +41,7 @@ A virtio device (virtio-net, virtio-blk) needs a **transport**: the mechanism by
 
 Which transport each board uses:
 
-- `microvm` has no PCI bus at all, so it mandates virtio-mmio. With ACPI on (its default) the guest discovers the mmio devices from ACPI tables and also gets a clean poweroff, so no manual command line entries are needed.
+- `microvm` has no PCI bus by default, so its devices use virtio-mmio. With ACPI on (its default) the guest discovers the mmio devices from ACPI tables and also gets a clean poweroff, so no manual command line entries are needed. The option `pcie=on` adds a PCI bus, the same kind the `virt` board has, and needs ACPI on. With that bus, devices can use virtio-pci instead, which sends interrupts straight to the CPU (see [interrupts.md](interrupts.md)).
 - `virt` and the PC boards have PCI, and virtio-pci is the native, preferred transport there. So arm64 stays on virtio-pci.
 
 In QEMU device names the suffix is the transport: `virtio-net-pci` carries its own PCI transport, while `virtio-net-device` is the bare device that binds to whatever virtio bus the board provides (virtio-mmio on `microvm`).

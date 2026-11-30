@@ -454,6 +454,15 @@ hostfwd_binds_loopback_only() {
     grep -q '127\.0\.0\.1:' <<< "$listen" && ! grep -qE '(\*|0\.0\.0\.0):' <<< "$listen"
 }
 check "ssh hostfwd binds loopback only" "" -- hostfwd_binds_loopback_only "$id1"
+virtio_devices_have_in_order_off() {  # reads how QEMU was started for this VM, every virtual device must switch in-order off
+    local id="$1" pid devices missing
+    pid=$(cut -f1 "$SHELLFORMATION_DATA/instances/${id}.state")
+    devices=$(ps -ww -p "$pid" -o args= | tr ' ' '\n' | grep '^virtio-')  # the virtual devices on QEMU's command line, one per line
+    missing=$(grep -v 'in_order=off' <<< "$devices")
+    echo "devices=[$devices] missing=[$missing]"  # shown on failure
+    [[ $(grep -c . <<< "$devices") -ge 4 && -z "$missing" ]]  # every VM has at least 4 (disk, network, memory balloon, shared folder), fewer means we read the wrong process
+}
+check "every virtio device has in_order=off" "" -- virtio_devices_have_in_order_off "$id1"
 shellformation stop "$id1" &>/dev/null
 stops_only_target() {
     local stopped="$1" survivor="$2" listed
