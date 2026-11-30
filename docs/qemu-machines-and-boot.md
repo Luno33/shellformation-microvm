@@ -1,12 +1,12 @@
 # QEMU Machines and Boot
 
-The concepts this project's virtualization rests on: what a QEMU machine is, how emulated boards differ across architectures, and how a virtual machine boots.
+The concepts behind running a virtual machine with QEMU: what a QEMU machine is, how emulated boards differ across architectures, and how a virtual machine boots.
 
 ## What a "machine" is
 
 A QEMU **machine** (machine type, board model) is the emulated motherboard: the chipset, buses, memory map, fixed peripherals, and where firmware and the CPU reset vector live. `-machine <name>` picks which board QEMU emulates. The CPU (`-cpu`) is chosen separately: the machine is the board the CPU sits in. List them with `qemu-system-<arch> -machine help`.
 
-## The boards we care about
+## Two kinds of boards
 
 QEMU emulates many boards per architecture, of two kinds:
 
@@ -42,7 +42,7 @@ A virtio device (virtio-net, virtio-blk) needs a **transport**: the mechanism by
 Which transport each board uses:
 
 - `microvm` has no PCI bus by default, so its devices use virtio-mmio. With ACPI on (its default) the guest discovers the mmio devices from ACPI tables and also gets a clean poweroff, so no manual command line entries are needed. The option `pcie=on` adds a PCI bus, the same kind the `virt` board has, and needs ACPI on. With that bus, devices can use virtio-pci instead, which sends interrupts straight to the CPU (see [interrupts.md](interrupts.md)).
-- `virt` and the PC boards have PCI, and virtio-pci is the native, preferred transport there. So arm64 stays on virtio-pci.
+- `virt` and the PC boards have PCI, and virtio-pci is the native, preferred transport there.
 
 In QEMU device names the suffix is the transport: `virtio-net-pci` carries its own PCI transport, while `virtio-net-device` is the bare device that binds to whatever virtio bus the board provides (virtio-mmio on `microvm`).
 
@@ -66,7 +66,7 @@ The initramfs lives in RAM only because the kernel has no disk access yet, not a
 
 Skipping firmware also skips whoever used to set the clock. A guest gets wall-clock time from an emulated **real-time clock (RTC)** chip or a **paravirtual clock** (the host hands time over, for example `kvmclock` on x86), copied into system time by the kernel before userspace starts. That early step needs a source ready when it runs. On x86 the RTC driver is built in and `kvmclock` exists, so time is correct early. On arm64 `virt` the `PL031` RTC holds correct time but the generic kernel ships its driver as a loadable module that loads too late, and arm64 has no paravirtual clock. So the guest runs early boot at the epoch (1 January 1970) until **Network Time Protocol (NTP)** sync corrects it seconds later.
 
-Firmware boot hides this (the longer path leaves time for NTP), direct kernel boot does not. Anything needing correct time at first boot, a Transport Layer Security (TLS) handshake or signed package metadata, fails in that window. cloud-init's **bootcmd** fix only covers the build boot (see [guest.md](guest.md)). Every run boot needs its own fix baked into the image at build time instead: a `systemd-timesyncd` drop-in that reads the real time from a kernel command line value (`shellformation_now`) and sets the clock before NTP starts.
+Firmware boot hides this (the longer path leaves time for NTP), direct kernel boot does not. Anything needing correct time at first boot, a Transport Layer Security (TLS) handshake or signed package metadata, fails in that window. One fix that works on every boot: the host passes the current time on the kernel command line, and a `systemd-timesyncd` drop-in sets the clock from it before NTP starts.
 
 ## How QEMU runs on the host: privilege and the two boundaries
 
@@ -93,7 +93,7 @@ Seccomp is the Linux kernel facility that restricts which system calls a process
 | `elevateprivileges` | `set*uid`/`set*gid`, sets no-new-privileges | dropping to another user mid-process |
 | `resourcecontrol` | CPU affinity, scheduler priority | pinning virtual CPUs, setting guest priority |
 
-Our microVM needs none relaxed: usermode networking and unpinned virtual CPUs sidestep `spawn` and `resourcecontrol`, and 9p sharing is in-process (no fork). The one trap is `-daemonize`, whose fork runs after the filter installs and is killed, so background QEMU from the shell instead. The filter installs once at startup, fail-closed: a host that cannot install it gets a QEMU that exits rather than runs unprotected.
+A microVM with usermode networking, unpinned virtual CPUs and 9p sharing needs none relaxed: the first two sidestep `spawn` and `resourcecontrol`, and 9p sharing is in-process (no fork). The one trap is `-daemonize`, whose fork runs after the filter installs and is killed, so background QEMU from the shell instead. The filter installs once at startup, fail-closed: a host that cannot install it gets a QEMU that exits rather than runs unprotected.
 
 ## How the host shares files in: 9p vs virtiofs
 
@@ -105,7 +105,7 @@ A share lets the guest read and write a host directory. QEMU offers two mechanis
 
 virtiofs is a performance add-on. A self-contained runner wanting one trusted dependency and a narrow host boundary stays on 9p: no second daemon, no process mapping guest RAM, identical on Linux and macOS. virtiofsd is Linux-centric anyway (it leans on `memfd` and similar), so macOS is not an option there today.
 
-Setting up a share takes two QEMU pieces. `-fsdev` is the host side: which folder to expose and how. `-device` is the guest side: it attaches that folder to the guest over a specific transport. The device name carries the same transport suffix covered above, `virtio-9p-pci` on boards with a PCI bus, `virtio-9p-device` on `microvm`. Since this project runs on both boards, it builds the two pieces explicitly and picks the transport suffix that matches whichever board is running.
+Setting up a share takes two QEMU pieces. `-fsdev` is the host side: which folder to expose and how. `-device` is the guest side: it attaches that folder to the guest over a specific transport. The device name says how the folder is attached: `virtio-9p-pci` if the board has a PCI bus, `virtio-9p-device` if it does not.
 
 ### File ownership in a share
 
