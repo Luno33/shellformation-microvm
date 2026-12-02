@@ -20,7 +20,7 @@ That isolation stops at the kernel boundary. Two things it does **not** cover:
 | Platform | Install |
 |----------|---------|
 | Linux (x86_64) | `sudo apt install qemu-system-x86 qemu-utils` |
-| macOS (Apple Silicon) | `brew install qemu` |
+| macOS (Apple Silicon, Intel) | `brew install qemu` |
 
 QEMU is the main dependency, also required, normally already present: `python3`, `curl`, `openssh-client`, `shasum`.
 
