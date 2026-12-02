@@ -68,6 +68,22 @@ Skipping firmware also skips whoever used to set the clock. A guest gets wall-cl
 
 Firmware boot hides this (the longer path leaves time for NTP), direct kernel boot does not. Anything needing correct time at first boot, a Transport Layer Security (TLS) handshake or signed package metadata, fails in that window. One fix that works on every boot: the host passes the current time on the kernel command line, and a `systemd-timesyncd` drop-in sets the clock from it before NTP starts.
 
+## CPU clock rate without KVM
+
+Every x86 CPU has a counter that goes up at a steady rate, billions of times per second. It is called the **Time Stamp Counter (TSC)**. Linux measures time with it: ticks passed, divided by the rate, gives seconds passed. But Linux does not know the rate in advance. At boot it finds it in one of two ways:
+
+- **Ask the hypervisor.** With KVM, the hypervisor simply tells the guest the rate, through a channel called `kvmclock` ([source](https://github.com/torvalds/linux/blob/v6.8/arch/x86/kernel/kvmclock.c#L323-L324)).
+- **Measure it.** Linux waits a known amount of time on a separate timer chip with a known speed, and counts how many ticks passed. A PC has three such chips. Linux reads the oldest one through the PC speaker ([source](https://github.com/torvalds/linux/blob/v6.8/arch/x86/kernel/tsc.c#L446-L462)). The other two are newer timers that standard PCs also have ([source](https://github.com/torvalds/linux/blob/v6.8/arch/x86/kernel/tsc.c#L750-L760)).
+
+If both fail, Linux logs `Marking TSC unstable due to could not calculate TSC khz` ([source](https://github.com/torvalds/linux/blob/v6.8/arch/x86/kernel/tsc.c#L1591)) and falls back to a much coarser clock. The guest then boots very slowly.
+
+A guest can get neither. QEMU's `microvm` board under macOS's hypervisor on Intel Macs (Hypervisor Framework) is one such case:
+
+- **Nobody tells the rate.** Hypervisor Framework has no `kvmclock`. QEMU can pass the rate the way VMware does, but Linux trusts that only on real VMware ([source](https://github.com/torvalds/linux/blob/v6.8/arch/x86/kernel/cpu/vmware.c#L457)).
+- **Nothing to measure against.** `microvm` drops most PC hardware to stay small. It keeps the oldest timer chip ([source](https://github.com/qemu/qemu/blob/2d3df8abca265c9bcc9e438d691d561592060998/hw/i386/microvm.c#L262-L268)), but not the PC speaker Linux reads it through ([source](https://github.com/qemu/qemu/blob/2d3df8abca265c9bcc9e438d691d561592060998/hw/audio/pcspk.c#L226)). The two newer timers are missing too ([source](https://github.com/qemu/qemu/blob/2d3df8abca265c9bcc9e438d691d561592060998/hw/i386/acpi-microvm.c#L159)).
+
+In that case the host can tell the guest the rate itself, on the kernel command line, as `tsc_early_khz=<rate in kHz>` ([source](https://github.com/torvalds/linux/blob/v6.8/arch/x86/kernel/tsc.c#L1508-L1509)). On an Intel Mac, `sysctl -n machdep.tsc.frequency` gives the rate in Hz ([source](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/dev/i386/sysctl.c#L839)). QEMU itself uses that same value as the guest's rate ([source](https://github.com/qemu/qemu/blob/2d3df8abca265c9bcc9e438d691d561592060998/target/i386/hvf/hvf.c#L175-L189)).
+
 ## How QEMU runs on the host: privilege and the two boundaries
 
 QEMU is an ordinary userspace program, no root needed. The two things that look privileged are not, in a microVM:

@@ -28,6 +28,7 @@ case "$arch" in
         console="ttyS0"
         if [[ "$(uname -s)" == "Darwin" ]]; then
             acceleration=(-accel hvf -cpu host)
+            tsc_append=" tsc_early_khz=$(( $(sysctl -n machdep.tsc.frequency) / 1000 ))"  # else Linux can't learn the CPU clock rate, see docs/qemu-machines-and-boot.md
         elif [[ -e /dev/kvm ]]; then
             acceleration=(-enable-kvm -cpu host)
         else
@@ -68,7 +69,7 @@ sums_url="$img_base/SHA256SUMS"                    # covers the .img
 unpacked_sums_url="$img_base/unpacked/SHA256SUMS"  # covers kernel and initrd
 kernel_path="$images_dir/${kernel_url##*/}"
 initrd_path="$images_dir/${initrd_url##*/}"
-kernel_append="root=LABEL=cloudimg-rootfs ro console=$console"
+kernel_append="root=LABEL=cloudimg-rootfs ro console=$console${tsc_append:-}"
 ubuntu_signing_fingerprint="D2EB44626FDDC30B513D5BB71A5D6C4C7DB87C81"  # "UEC Image Automatic Signing Key <cdimage@ubuntu.com>"
 
 reset_term() {
