@@ -35,7 +35,7 @@ case "$arch" in
             acceleration=(-accel tcg -cpu qemu64)
         fi
         machine=(-machine microvm,rtc=on,pcie=on)  # rtc=on keeps the guest clock correct during build. pcie=on adds a PCI bus for the devices below
-        virtio_transport="pci"  # PCI devices signal the CPU directly. With the default (mmio), about 1 boot in 35 froze in testing, see docs/interrupts.md
+        virtio_transport="pci"  # PCI devices signal the CPU directly. With the default (mmio), about 1 boot in 35 froze in testing, see docs/knowledge/interrupts.md
         ;;
     aarch64|arm64)
         qemu_bin="qemu-system-aarch64"

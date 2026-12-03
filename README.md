@@ -114,6 +114,7 @@ shellformation build -f <name>.cloud-init.yaml [-t <image>]
 - [hardware-virtualization.md](docs/hardware-virtualization.md): how hardware virtualization and nested virtualization work
 - [microvm.md](docs/microvm.md): the microVM technologies available and why this project picked its stack
 - [qemu-machines-and-boot.md](docs/qemu-machines-and-boot.md): QEMU machine types, virtio transports, and firmware versus direct kernel boot
+- [interrupts.md](docs/knowledge/interrupts.md): how a virtual device signals the CPU, through the IOAPIC or directly over PCI
 - [guest.md](docs/guest.md): what the guest VM is made of and how cloud-init provisions it
 - [supply-chain.md](docs/supply-chain.md): what's pinned and verified when building an image, and what isn't
 
