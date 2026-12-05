@@ -2,13 +2,13 @@
 
 ## What is a MicroVM
 
-MicroVM is an architecture pattern: take a traditional virtual machine and strip it down to the minimum needed to boot a Linux kernel. Remove the BIOS/UEFI firmware, PCI (Peripheral Component Interconnect) bus emulation, USB, display, ACPI (Advanced Configuration and Power Interface) tables, and all legacy hardware emulation. What remains is a tiny VMM (Virtual Machine Monitor) that boots a kernel in milliseconds instead of seconds, using a fraction of the memory.
+MicroVM is an architecture pattern: configure a virtual machine with a small set of devices for a particular workload, omitting much of the hardware found in a general-purpose PC. The exact device set and boot path depend on the VMM and machine type.
 
 The isolation is identical to a full VM. The guest still gets its own kernel, separated by the hardware hypervisor (see [hardware-virtualization.md](knowledge/hardware-virtualization.md)). The guest just doesn't get a simulated 1990s PC to boot on.
 
 ### Direct Kernel Boot
 
-Firmware exists to initialize physical hardware and find a bootable disk. A VM has no physical hardware, so microVMs skip it entirely: the VMM loads the kernel straight into guest memory and starts execution. No firmware, no bootloader. This is why they boot in milliseconds instead of seconds.
+Direct kernel boot is one way to start Linux in a microVM. QEMU can load the kernel into guest memory and start it without the usual firmware-and-bootloader path. This is not inherent to microVMs: QEMU documents `qboot` as the default BIOS for its x86 `microvm` machine. See [virtual machine boot](knowledge/virtual-machine-boot.md) for the distinction.
 
 ## VMM Comparison
 
@@ -24,7 +24,7 @@ VMM overhead is the memory the VMM process itself consumes on the host, excludin
 | ✅ | QEMU microvm (current) | ~15-30 MB | ~300-400 ms | Yes | Limited documentation | C | Yes | Yes (HVF) |
 | ✅ | Full QEMU | ~150 MB | ~5 seconds | Yes | Yes | C | Yes | Yes (HVF) |
 
-This project runs the microvm board on x86_64 and the equivalent virt board on arm64, since microvm exists only on x86_64 (see [qemu-machines-and-boot.md](qemu-machines-and-boot.md)).
+This project runs the microvm board on x86_64 and the equivalent virt board on arm64, since microvm exists only on x86_64 (see [QEMU machine models](knowledge/qemu-machine-models.md)).
 
 **Firecracker is ruled out.** No filesystem sharing by design.
 

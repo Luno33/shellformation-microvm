@@ -20,7 +20,7 @@ write_files:
             "npm": "@ai-sdk/openai-compatible@3.0.25", // Pinned: opencode installs this npm ref unscripted but unverified
             "name": "llama.cpp",
             "options": {
-              // 10.0.2.2 is QEMU's fixed host alias, see docs/qemu-machines-and-boot.md
+              // 10.0.2.2 is QEMU's fixed host alias
               // Start a llama.cpp server on the host first: llama-server -m model.gguf --host 0.0.0.0 --port 8080
               "baseURL": "http://10.0.2.2:8080/v1"
             },

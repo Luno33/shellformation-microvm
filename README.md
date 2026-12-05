@@ -113,9 +113,11 @@ shellformation build -f <name>.cloud-init.yaml [-t <image>]
 - [container-vm-runtimes.md](docs/container-vm-runtimes.md): microVMs versus container runtimes like Podman/krun, Kata, and Apple's own `container`
 - [kernel-and-user-space.md](docs/knowledge/kernel-and-user-space.md): CPU privilege levels, system calls and device files
 - [hardware-virtualization.md](docs/knowledge/hardware-virtualization.md): how hardware virtualization and nested virtualization work
-- [microvm.md](docs/microvm.md): the microVM technologies available and why this project picked its stack
-- [qemu-machines-and-boot.md](docs/qemu-machines-and-boot.md): QEMU machine types, virtio transports, and firmware versus direct kernel boot
 - [interrupts.md](docs/knowledge/interrupts.md): how a virtual device signals the CPU, through the IOAPIC or directly over PCI
+- [qemu-machine-models.md](docs/knowledge/qemu-machine-models.md): how QEMU machine types define a guest platform and its devices
+- [virtual-machine-boot.md](docs/knowledge/virtual-machine-boot.md): firmware boot, direct Linux boot, and the initramfs
+- [host-directory-sharing.md](docs/knowledge/host-directory-sharing.md): how 9P and virtiofs expose a host directory to a guest
+- [microvm.md](docs/microvm.md): the microVM technologies available and why this project picked its stack
 - [guest.md](docs/guest.md): what the guest VM is made of and how cloud-init provisions it
 - [supply-chain.md](docs/supply-chain.md): what's pinned and verified when building an image, and what isn't
 

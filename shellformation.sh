@@ -4,7 +4,7 @@
 
 set -euo pipefail
 
-# As root, QEMU's file operations on shared folders would be root's (docs/qemu-machines-and-boot.md)
+# As root, QEMU's file operations on shared folders would be root's.
 [[ "$(id -u)" -ne 0 ]] || { echo "Don't run shellformation as root, run it as your own user." >&2; exit 1; }
 
 SHELLFORMATION_DATA="${SHELLFORMATION_DATA:-$HOME/.shellformation}"
@@ -28,7 +28,7 @@ case "$arch" in
         console="ttyS0"
         if [[ "$(uname -s)" == "Darwin" ]]; then
             acceleration=(-accel hvf -cpu host)
-            tsc_append=" tsc_early_khz=$(( $(sysctl -n machdep.tsc.frequency) / 1000 ))"  # else Linux can't learn the CPU clock rate, see docs/qemu-machines-and-boot.md
+            tsc_append=" tsc_early_khz=$(( $(sysctl -n machdep.tsc.frequency) / 1000 ))"  # else Linux can't learn the CPU clock rate
         elif [[ -e /dev/kvm ]]; then
             acceleration=(-enable-kvm -cpu host)
         else
@@ -58,7 +58,7 @@ case "$arch" in
 esac
 virtio_options="in_order=off"  # explicit, so a QEMU default flip can't expose CVE-2026-50626, which needs in-order queues
 
-# Strict seccomp filter, Linux only (see "What the seccomp filter blocks" in docs/qemu-machines-and-boot.md)
+# Strict seccomp filter, Linux only.
 sandbox=()
 [[ "$(uname -s)" == "Linux" ]] && sandbox=(-sandbox on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny)
 img_base="https://cloud-images.ubuntu.com/noble/current"
@@ -221,12 +221,12 @@ bootcmd:
   - [ systemctl, mask, ModemManager.service, multipathd.service ]
 users:
   - name: $guest_user
-    uid: $(id -u)  # same as the host user, so shared files are the guest user's own (docs/qemu-machines-and-boot.md)
+    uid: $(id -u)  # same as the host user, so shared files are the guest user's own
     sudo: ALL=(ALL) NOPASSWD:ALL
     shell: /bin/bash
     ssh_authorized_keys:
       - $key
-# Run boots skip cloud-init, so this sets the clock from shellformation_now before NTP starts (docs/qemu-machines-and-boot.md)
+# Run boots skip cloud-init, so this sets the clock from shellformation_now before NTP starts.
 write_files:
   - path: /etc/systemd/system/systemd-timesyncd.service.d/shellformation-clock.conf
     content: |
@@ -370,8 +370,8 @@ cmd_run() {
     mkdir -p "$instances_dir"
 
     # $PWD mounts at the identical path in the guest (see README's Shared directories)
-    # fsdev+device built explicitly so the transport follows the board (docs/qemu-machines-and-boot.md)
-    # security_model=none: real host file operations, done as you (docs/qemu-machines-and-boot.md)
+    # fsdev+device built explicitly so the transport follows the board (docs/knowledge/qemu-machine-models.md)
+    # security_model=none: real host file operations, done as you
     local share_arguments=(-fsdev "local,id=fs-work,path=$PWD,security_model=none"
               -device "virtio-9p-$virtio_transport,$virtio_options,fsdev=fs-work,mount_tag=work")
     local mounts=("$PWD:$PWD:work:")
@@ -399,7 +399,7 @@ cmd_run() {
     for launch_attempt in 1 2 3; do
         guest_port=$(pick_free_port)
 
-        # backgrounded with the shell's '&', not a QEMU-side fork, which the sandbox below denies (docs/qemu-machines-and-boot.md)
+        # backgrounded with the shell's '&', not a QEMU-side fork, which the sandbox below denies
         qemu_log=$(mktemp); console_log=$(mktemp)
         "$qemu_bin" "${sandbox[@]+"${sandbox[@]}"}" "${machine[@]}" "${acceleration[@]}" -m "$SHELLFORMATION_RAM" -smp "$SHELLFORMATION_CPUS" -snapshot \
             -kernel "$kernel_path" -initrd "$initrd_path" -append "$kernel_append shellformation_now=$(date +%s)" \

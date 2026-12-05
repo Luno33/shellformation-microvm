@@ -6,7 +6,7 @@ The guest is what runs inside the virtual machine. This doc explains how it is s
 
 A guest is three independent pieces.
 
-- **Kernel.** We boot it directly into guest memory (`-kernel`, no firmware, see [qemu-machines-and-boot.md](qemu-machines-and-boot.md)).
+- **Kernel.** We boot it directly into guest memory with QEMU's `-kernel` option (see [virtual machine boot](knowledge/virtual-machine-boot.md)).
 - **Root filesystem.** Everything under `/`: the shell, libraries, `/etc`, the package manager, the services, the installed tools. The whole userland. The kernel mounts it as `/` after boot.
 - **Init system.** The first process the kernel starts, which brings up the services that make the guest usable.
 
@@ -24,11 +24,11 @@ We use the cloud-init **NoCloud** datasource. The only question is how NoCloud i
 2. **Kernel command line.** The seed URL is passed as `ds=nocloud-net;s=<url>`, and the guest reads it from its own kernel command line. No firmware needed.
 3. **CIDATA disk.** A small disk or image labelled `CIDATA` holding the configuration files. Creating that image needs an extra host tool.
 
-We use the **kernel command line** (option 2). The leanest board on x86_64, `microvm`, has no SMBIOS, so option 1 does not work there (see [qemu-machines-and-boot.md](qemu-machines-and-boot.md)). Option 3 would add a host tool to build the labelled image, against the goal of keeping the host to QEMU only. The kernel command line needs neither, so it is the smallest path that works on every board.
+We use the **kernel command line** (option 2). The leanest board on x86_64, `microvm`, has no SMBIOS, so option 1 does not work there. Option 3 would add a host tool to build the labelled image, against the goal of keeping the host to QEMU only. The kernel command line needs neither, so it is the smallest path that works on every board.
 
 All of this happens once, at build. The image is provisioned a single time and then reused, so what reaches later boots is only what a reboot does not erase. Anything written to the filesystem survives: a created user, an installed package, a masked service (a symlink on disk). It bakes into the image and never needs redoing. A runtime action survives nothing: setting the clock changes a live value that the next reboot resets, so to stay true it has to be reapplied on every boot.
 
-That is the split between cloud-init's two command hooks. **runcmd** runs late and once, which fits state that bakes in. **bootcmd** runs early, on every boot cloud-init runs on, which fits actions a reboot undoes, like correcting the clock on a firmware-less boot. cloud-init itself only runs once, at build, so bootcmd only fixes the build boot (see [qemu-machines-and-boot.md](qemu-machines-and-boot.md) for how run boots are fixed instead).
+That is the split between cloud-init's two command hooks. **runcmd** runs late and once, which fits state that bakes in. **bootcmd** runs early, on every boot cloud-init runs on, which fits actions a reboot undoes, like correcting the clock on a direct kernel boot. cloud-init itself only runs once, at build, so bootcmd only fixes the build boot. Run boots set the clock separately before NTP starts.
 
 ## Composing two configs: the base and the user's
 
@@ -40,7 +40,7 @@ The user writes plain, standard cloud-init and never sees the envelope.
 
 ## Share mounting
 
-A share is a host folder made reachable inside the guest over 9p (see the 9p section in [qemu-machines-and-boot.md](qemu-machines-and-boot.md)). It still needs mounting once inside, and there are two ways to do that: write it into `/etc/fstab`, the file that lists what to mount at boot, so it mounts itself, or run a mount command after the guest is already up.
+A share is a host folder made reachable inside the guest over 9p (see [host directory sharing](knowledge/host-directory-sharing.md)). It still needs mounting once inside, and there are two ways to do that: write it into `/etc/fstab`, the file that lists what to mount at boot, so it mounts itself, or run a mount command after the guest is already up.
 
 fstab does not work here. A network filesystem entry is marked `_netdev`, a flag meaning "this needs the network, wait for it", so the boot process delays mounting it until networking is ready. A 9p share is not a network filesystem, it is a local virtual device already present at boot, nothing to wait for, but an fstab entry for it commonly carries `_netdev` anyway and gets delayed the same way. On a fast-booting microVM that later point in boot can arrive before the guest's own network is even configured, so the mount fails outright. Marking the entry `nofail` (skip it and keep booting if the mount fails) only hides that failure instead of preventing it.
 
