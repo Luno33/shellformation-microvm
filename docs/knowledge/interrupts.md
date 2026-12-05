@@ -1,43 +1,45 @@
-# Interrupts in a Virtual Machine
+# Device Interrupts in x86 Virtual Machines
 
-How a virtual device on x86 tells the CPU "I'm done", and the two routes that signal can take.
+How a virtio device notifies the guest, and why its transport affects the interrupt path.
 
-## The "done" signal
+## What is virtio?
 
-A program reads a file. The kernel asks the disk for the bytes, and the CPU does other work meanwhile. When the bytes are ready, the disk sends a short "done" signal. The CPU stops what it is doing, and the kernel picks up the data. That signal is an **interrupt**.
+QEMU can emulate many kinds of hardware, including network cards and storage devices. For general virtual machines, QEMU recommends **virtio**, an open standard for virtual devices designed to be efficient to emulate.
 
-In a virtual machine the devices are simulated by a program, the **virtual machine monitor**. QEMU is one. On Linux it gets help from **KVM**, the part of the Linux kernel that runs the virtual CPU on the real CPU.
+A virtio device is a virtual device, such as a disk or network card, whose guest driver uses the virtio standard to communicate with it. A device has a type, such as network or block storage, and a **transport**, the interface used to communicate with the guest. Two virtio transports are **PCI**, the Peripheral Component Interconnect bus, and **MMIO**, memory-mapped I/O, where the guest accesses device registers through memory addresses. The transport determines how the guest communicates with the device, including how it receives notifications.
 
-## Two routes
+## What is an interrupt?
 
-- **Through a middleman.** On an x86 PC, the device has a wire to a chip called the **IOAPIC**, which forwards the signal to a CPU. The device keeps its wire on until it has been dealt with, like a doorbell held down until someone answers. This is a **level-triggered** wire. So once the IOAPIC has forwarded the signal, it marks the wire "busy" and does not forward it again. When the CPU has handled it, it reports back to the IOAPIC. That report is the **end of interrupt (EOI)**. The IOAPIC clears "busy", and forwards the signal again if the wire is still on. If an EOI is lost, "busy" is never cleared, and that device's signals never reach the CPU again.
-- **Directly.** A device on a PCI bus writes a short message straight to the CPU. This is **MSI-X** (Message Signalled Interrupts). No IOAPIC is involved.
+An **interrupt** is a signal that tells the guest CPU a device needs attention. For example, a virtio device can notify the guest when it has finished a request. The guest's [kernel](kernel-and-user-space.md#what-the-kernel-does) runs the device driver's interrupt handler to process the completion.
 
-Virtual devices in QEMU are usually **virtio** devices: a disk, a network card, a shared folder. How a virtio device is attached decides its route:
+## Two interrupt paths
 
-- **virtio-mmio** goes through the IOAPIC.
-- **virtio-pci** goes directly, once the guest switches MSI-X on. Linux does.
+- **Line-based interrupt.** The device asserts an interrupt line. On x86, the **I/O APIC**, an interrupt controller, routes the line to a guest CPU.
+- **Message-signalled interrupt (MSI).** A PCI device writes a message to a special address, causing an interrupt to be delivered to the CPU. **MSI-X** is a PCI capability that lets a device map events to separate message vectors. If message-signalled interrupts are unavailable, a PCI device can use a line-based interrupt.
 
-Inside a Linux guest, `/proc/interrupts` shows the route: lines labelled `PCI-MSIX` go directly, lines labelled `IO-APIC` go through the middleman.
+MMIO virtio devices use a dedicated interrupt signal. PCI virtio devices can map events to MSI-X vectors. For a line-based interrupt on x86, the I/O APIC routes the signal to a guest CPU.
 
-## Who simulates the middleman
+## QEMU and the interrupt controller
 
-With KVM, QEMU's `kernel-irqchip` setting decides who simulates the IOAPIC: the Linux kernel (`on`) or QEMU itself (`split`). `split` is safer, because a bug in the simulation hits QEMU, an ordinary program, instead of the kernel, which controls the whole machine. But the middleman route gets slower, because every EOI has to travel from the kernel to QEMU. The direct route is unaffected.
-
-The standard PC board, `q35`, defaults to `on`. The minimal board, `microvm`, defaults to `split`.
+With Linux's **Kernel-based Virtual Machine**, abbreviated KVM, QEMU's `kernel-irqchip` option controls whether interrupt-controller handling runs in the kernel or is split between the kernel and QEMU. In split mode, KVM reports an I/O APIC **end-of-interrupt**, abbreviated EOI, to QEMU. QEMU documents that split mode reduces the kernel attack surface, at a performance cost for interrupts that do not use MSI or MSI-X.
 
 ## Sources
 
-QEMU 10.2.1 source code (permalinks to commit `2d3df8a`):
+QEMU documentation 11.1.93 (read 2026-12-05):
 
-- [`qemu-options.hx`](https://github.com/qemu/qemu/blob/2d3df8abca265c9bcc9e438d691d561592060998/qemu-options.hx#L254-L259): the `kernel-irqchip` setting, `split` safer but slower for interrupts that are not MSI.
-- The IOAPIC's "busy" flag (`IOAPIC_LVT_REMOTE_IRR`): set when forwarding and blocking a resend in [`ioapic_service`](https://github.com/qemu/qemu/blob/2d3df8abca265c9bcc9e438d691d561592060998/hw/intc/ioapic.c#L116-L125) and [`ioapic_set_irq`](https://github.com/qemu/qemu/blob/2d3df8abca265c9bcc9e438d691d561592060998/hw/intc/ioapic.c#L178-L183), cleared on EOI in [`ioapic_eoi_broadcast`](https://github.com/qemu/qemu/blob/2d3df8abca265c9bcc9e438d691d561592060998/hw/intc/ioapic.c#L269-L276).
-- virtio-mmio's IOAPIC wire: declared in [`virtio-acpi.c`](https://github.com/qemu/qemu/blob/2d3df8abca265c9bcc9e438d691d561592060998/hw/virtio/virtio-acpi.c#L27), raised in [`virtio_mmio_update_irq`](https://github.com/qemu/qemu/blob/2d3df8abca265c9bcc9e438d691d561592060998/hw/virtio/virtio-mmio.c#L539-L551).
-- virtio-pci's MSI-X, or the wire when MSI-X is off: [`virtio_pci_notify`](https://github.com/qemu/qemu/blob/2d3df8abca265c9bcc9e438d691d561592060998/hw/virtio/virtio-pci.c#L73-L85).
-- Default settings: [`q35`](https://github.com/qemu/qemu/blob/2d3df8abca265c9bcc9e438d691d561592060998/hw/i386/pc_q35.c#L364), [`microvm`](https://github.com/qemu/qemu/blob/2d3df8abca265c9bcc9e438d691d561592060998/hw/i386/microvm.c#L665).
+- QEMU emulates many device types: [Device Emulation](https://www.qemu.org/docs/master/system/device-emulation.html#emulated-devices).
+- QEMU recommends virtio for general virtual machines because it is efficient to emulate: [VirtIO Devices](https://www.qemu.org/docs/master/system/devices/virtio/index.html#virtio-devices).
+- The `kernel-irqchip` option and split-mode security/performance tradeoff: [Invocation, x86 options](https://www.qemu.org/docs/master/system/invocation.html#hxtool-4).
 
-Linux 6.8 source code (tag `v6.8`):
+Linux kernel documentation 7.4.0-rc5 (read 2026-12-05):
 
-- With `split`, EOI leaves the kernel for QEMU: [`KVM_EXIT_IOAPIC_EOI`](https://github.com/torvalds/linux/blob/v6.8/Documentation/virt/kvm/api.rst?plain=1#L6775-L6780).
-- virtio-pci tries MSI-X first: [`vp_find_vqs`](https://github.com/torvalds/linux/blob/v6.8/drivers/virtio/virtio_pci_common.c#L399-L420).
-- `/proc/interrupts` labels: [`PCI-MSIX`](https://github.com/torvalds/linux/blob/v6.8/drivers/pci/msi/irqdomain.c#L215), [`IO-APIC`](https://github.com/torvalds/linux/blob/v6.8/arch/x86/kernel/apic/io_apic.c#L1978).
+- Virtio is an open standard. PCI and MMIO are transports, and interrupt handling is transport-specific: [Virtio on Linux](https://docs.kernel.org/driver-api/virtio/virtio.html#introduction).
+- A virtio device interrupts the guest when it has finished work: [Virtio on Linux, device-driver communication](https://docs.kernel.org/driver-api/virtio/virtio.html#device-driver-communication-virtqueues).
+- On x86, the I/O APIC routes hardware interrupts to CPUs: [IO-APIC](https://docs.kernel.org/arch/x86/i386/IO-APIC.html#io-apic).
+- In split mode, KVM reports an I/O APIC EOI to userspace: [`KVM_EXIT_IOAPIC_EOI`](https://docs.kernel.org/virt/kvm/api.html#kvm-exit-ioapic-eoi).
+- PCI MSI and MSI-X send interrupt messages. If message interrupts cannot be used, a PCI device can use a pin-based interrupt: [MSI HOWTO](https://docs.kernel.org/PCI/msi-howto.html#what-are-msis) and [How to use MSIs](https://docs.kernel.org/PCI/msi-howto.html#how-to-use-msis).
+
+OASIS Virtio Specification 1.3, Committee Specification Draft 01 (read 2026-12-05):
+
+- Virtio device types include network and block storage: sections 5.1 and 5.2 of the [Virtio Specification](https://docs.oasis-open.org/virtio/virtio/v1.3/virtio-v1.3.html).
+- PCI virtio devices can map events to MSI-X vectors. MMIO virtio devices use a dedicated interrupt signal: sections 4.1.5.1.2 and 4.2.3.4 of the [Virtio Specification](https://docs.oasis-open.org/virtio/virtio/v1.3/virtio-v1.3.html).
