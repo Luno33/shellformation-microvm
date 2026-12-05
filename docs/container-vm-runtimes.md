@@ -1,6 +1,6 @@
 # Container Runtimes with VM Isolation
 
-Standard container runtimes (runc, crun) use Linux namespaces and cgroups to isolate processes. They share the host kernel. An alternative class of OCI-compatible runtimes runs each container inside a real VM with its own kernel, providing hardware-level isolation (see [hardware-virtualization.md](hardware-virtualization.md)) while keeping the container UX (Dockerfiles, OCI images, volume mounts).
+Standard container runtimes (runc, crun) use Linux namespaces and cgroups to isolate processes. They share the host kernel. An alternative class of OCI-compatible runtimes runs each container inside a real VM with its own kernel, providing hardware-level isolation (see [hardware-virtualization.md](knowledge/hardware-virtualization.md)) while keeping the container UX (Dockerfiles, OCI images, volume mounts).
 
 ## krun (Podman)
 
@@ -72,9 +72,9 @@ krun and Kata both need hardware virtualization: KVM on Linux, Hypervisor Framew
 
 macOS has no Linux kernel, so Podman runs all containers inside one long-lived Linux virtual machine (the "podman machine"). On Apple Silicon that machine is itself a libkrun VM via Hypervisor Framework (the `krunkit` provider, now default). So libkrun's real role on macOS is being that single machine, not a microVM per container.
 
-Adding `--runtime krun` would boot a second microVM *inside* the machine, one per container, which needs [nested virtualization](hardware-virtualization.md#nested-virtualization). M1 and M2 lack it, so this is not the supported macOS path. Used directly without Podman (for example via krunvm), libkrun runs on the host with no nesting and works on M1.
+Adding `--runtime krun` would boot a second microVM *inside* the machine, one per container, which needs [nested virtualization](knowledge/hardware-virtualization.md#nested-virtualization). M1 and M2 lack it, so this is not the supported macOS path. Used directly without Podman (for example via krunvm), libkrun runs on the host with no nesting and works on M1.
 
-This limit affects only VM nesting, [not container nesting](hardware-virtualization.md#nested-virtualization) (Docker-in-Docker), which works fine on any M-chip.
+This limit affects only VM nesting, [not container nesting](knowledge/hardware-virtualization.md#nested-virtualization) (Docker-in-Docker), which works fine on any M-chip.
 
 Security tradeoff: the single-machine model gives strong macOS-host isolation but weak isolation between containers, since they share the machine's kernel. One container escape reaches its siblings. Per-container microVMs (the Linux krun path) avoid this by giving each container its own kernel.
 

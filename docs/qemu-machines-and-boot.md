@@ -93,7 +93,7 @@ QEMU is an ordinary userspace program, no root needed. The two things that look 
 
 A guest sits behind **two boundaries**:
 
-- **Guest to virtual machine monitor**, the hardware virtualization boundary (see [hardware-virtualization.md](hardware-virtualization.md)). The guest physically cannot reach host memory or devices. This is the cage, identical on Linux Kernel-based Virtual Machine and macOS Hypervisor Framework.
+- **Guest to virtual machine monitor**, the hardware virtualization boundary (see [hardware-virtualization.md](knowledge/hardware-virtualization.md)). The guest physically cannot reach host memory or devices. This is the cage, identical on Linux Kernel-based Virtual Machine and macOS Hypervisor Framework.
 - **Virtual machine monitor to host.** QEMU is still an ordinary process. A device-emulation escape lands here, with whatever QEMU can reach. A seccomp (secure computing) filter narrows what it may ask of the host kernel.
 
 Boundary one is the isolation guarantee. Boundary two is defense in depth. Only boundary two differs by platform: seccomp is Linux-only, while macOS already confines the Hypervisor Framework process. The cage rests on boundary one, so the cross-platform guarantee holds.

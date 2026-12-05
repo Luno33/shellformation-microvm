@@ -8,7 +8,7 @@ Each workload gets one VM booted directly on the host hypervisor, so there is no
 
 ## Security model
 
-Each VM boots its own kernel, isolated from the host by hardware virtualization (KVM on Linux, Hypervisor Framework on macOS, see [hardware-virtualization.md](docs/hardware-virtualization.md)): a compromised guest cannot read host memory or processes.
+Each VM boots its own kernel, isolated from the host by hardware virtualization (KVM on Linux, Hypervisor Framework on macOS, see [hardware-virtualization.md](docs/knowledge/hardware-virtualization.md)): a compromised guest cannot read host memory or processes.
 
 That isolation stops at the kernel boundary. Two things it does **not** cover:
 
@@ -111,7 +111,8 @@ shellformation build -f <name>.cloud-init.yaml [-t <image>]
 ## Further reading
 
 - [container-vm-runtimes.md](docs/container-vm-runtimes.md): microVMs versus container runtimes like Podman/krun, Kata, and Apple's own `container`
-- [hardware-virtualization.md](docs/hardware-virtualization.md): how hardware virtualization and nested virtualization work
+- [kernel-and-user-space.md](docs/knowledge/kernel-and-user-space.md): CPU privilege levels, system calls and device files
+- [hardware-virtualization.md](docs/knowledge/hardware-virtualization.md): how hardware virtualization and nested virtualization work
 - [microvm.md](docs/microvm.md): the microVM technologies available and why this project picked its stack
 - [qemu-machines-and-boot.md](docs/qemu-machines-and-boot.md): QEMU machine types, virtio transports, and firmware versus direct kernel boot
 - [interrupts.md](docs/knowledge/interrupts.md): how a virtual device signals the CPU, through the IOAPIC or directly over PCI
