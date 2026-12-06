@@ -117,7 +117,7 @@ shellformation build -f <name>.cloud-init.yaml [-t <image>]
 - [qemu-machine-models.md](docs/knowledge/qemu-machine-models.md): how QEMU machine types define a guest platform and its devices
 - [virtual-machine-boot.md](docs/knowledge/virtual-machine-boot.md): firmware boot, direct Linux boot, and the initramfs
 - [host-directory-sharing.md](docs/knowledge/host-directory-sharing.md): how 9P and virtiofs expose a host directory to a guest
-- [microvm.md](docs/microvm.md): the microVM technologies available and why this project picked its stack
+- [microvms.md](docs/knowledge/microvms.md): what microVMs are, how their machine model differs from the boot method, and how they retain VM isolation
 - [guest.md](docs/guest.md): what the guest VM is made of and how cloud-init provisions it
 - [supply-chain.md](docs/supply-chain.md): what's pinned and verified when building an image, and what isn't
 
