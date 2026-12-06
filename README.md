@@ -2,9 +2,9 @@
 
 # ShellFormation
 
-A security-first isolated shell runner built on QEMU as its main dependency. It boots any workload (examples ship for the [OpenCode](https://opencode.ai), [Pi](https://pi.dev), and [Claude Code](https://claude.com/claude-code) coding agents) in an ephemeral virtual machine with its own kernel: disk changes are discarded on shutdown, and your project directory is mounted read-write via 9p.
+ShellFormation runs coding agents and other shell workloads in disposable Linux VMs on Linux and macOS. Ready-to-build cloud-init examples are included for [OpenCode](https://opencode.ai), [Pi](https://pi.dev), and [Claude Code](https://claude.com/claude-code). Build a guest image once, then each run starts a fresh VM with its own kernel and throwaway disk, with your project directory mounted at the same path inside the guest.
 
-Each workload gets one VM booted directly on the host hypervisor, so there is no nesting and nothing runs when idle. This is a deliberate alternative to runtimes like [krun and Kata](docs/container-vm-runtimes.md), which on macOS run a microVM inside an always-on Linux machine, and to Apple's own `container`, which boots the same way but as an OCI container rather than a full VM.
+Unlike conventional Linux containers, which share the host kernel, each workload runs inside a VM behind a hardware-virtualization boundary. ShellFormation is a single-file shell script, with QEMU as its main host dependency and no container engine required. For background, see [container isolation](docs/knowledge/container-isolation.md).
 
 ## Security model
 
@@ -110,7 +110,7 @@ shellformation build -f <name>.cloud-init.yaml [-t <image>]
 
 ## Further reading
 
-- [container-vm-runtimes.md](docs/container-vm-runtimes.md): microVMs versus container runtimes like Podman/krun, Kata, and Apple's own `container`
+- [container-isolation.md](docs/knowledge/container-isolation.md): how Linux containers, virtual machines, and VM-backed container runtimes differ
 - [kernel-and-user-space.md](docs/knowledge/kernel-and-user-space.md): CPU privilege levels, system calls and device files
 - [hardware-virtualization.md](docs/knowledge/hardware-virtualization.md): how hardware virtualization and nested virtualization work
 - [interrupts.md](docs/knowledge/interrupts.md): how a virtual device signals the CPU, through the IOAPIC or directly over PCI
