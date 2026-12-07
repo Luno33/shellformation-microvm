@@ -78,13 +78,13 @@ reset_term() {
     printf '\0337\033[?1049l\033[?1000l\033[?1002l\033[?1003l\033[?1006l\033[?1004l\033[?2004l\033[?25h\033>\033[?7h\0337\033[r\0338\033(B\033[0m\r\n' 2>/dev/null || true
 }
 
-# Optional GPG (GNU Privacy Guard) signature check on Ubuntu's checksums, see docs/supply-chain.md
+# Optional GPG (GNU Privacy Guard) signature check on Ubuntu's checksums, see docs/knowledge/supply-chain-verification.md
 gpg_missing_warned=""
 verify_sums_signature() {
     local sums="$1" tmp gnupg_home attempt actual
     if ! command -v gpg &>/dev/null; then
         [[ -n "$gpg_missing_warned" ]] || {
-            echo "Warning: gpg is not installed, Ubuntu's checksums file is trusted without checking its signature (see docs/supply-chain.md). To use this check: install gpg, then 'rm \"$images_dir\"/noble-server-cloudimg-*.img \"$images_dir\"/*-vmlinuz-generic \"$images_dir\"/*-initrd-generic' and rebuild." >&2
+            echo "Warning: gpg is not installed, Ubuntu's checksums file is trusted without checking its signature (see docs/knowledge/supply-chain-verification.md). To use this check: install gpg, then 'rm \"$images_dir\"/noble-server-cloudimg-*.img \"$images_dir\"/*-vmlinuz-generic \"$images_dir\"/*-initrd-generic' and rebuild." >&2
             gpg_missing_warned=1
         }
         return 0

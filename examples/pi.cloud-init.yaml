@@ -35,7 +35,7 @@ write_files:
     permissions: '0755'
     content: |
       #!/bin/sh
-      # Pinned to v0.84.0; see docs/supply-chain.md for why and how to update
+      # Pinned to v0.84.0; see docs/knowledge/supply-chain-verification.md for what the checksum establishes
       set -e
       version=0.84.0
       arch=$(uname -m)

@@ -20,7 +20,7 @@ write_files:
     permissions: '0755'
     content: |
       #!/bin/sh
-      # Pinned to v2.1.223; see docs/supply-chain.md for why and how to update
+      # Pinned to v2.1.223; see docs/knowledge/supply-chain-verification.md for what the signature establishes
       set -e
       version=2.1.223
       fingerprint="31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE"  # published at code.claude.com/docs/en/setup, "Binary integrity and code signing"

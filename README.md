@@ -119,7 +119,7 @@ shellformation build -f <name>.cloud-init.yaml [-t <image>]
 - [host-directory-sharing.md](docs/knowledge/host-directory-sharing.md): how 9P and virtiofs expose a host directory to a guest
 - [microvms.md](docs/knowledge/microvms.md): what microVMs are, how their machine model differs from the boot method, and how they retain VM isolation
 - [guest.md](docs/guest.md): what the guest VM is made of and how cloud-init provisions it
-- [supply-chain.md](docs/supply-chain.md): what's pinned and verified when building an image, and what isn't
+- [supply-chain-verification.md](docs/knowledge/supply-chain-verification.md): what checksums, signatures, and reproducible builds can and cannot establish
 
 Contributing or hacking on ShellFormation itself? See [CONTRIBUTING.md](CONTRIBUTING.md).
 
