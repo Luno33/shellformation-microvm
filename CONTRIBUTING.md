@@ -40,6 +40,7 @@ Open an issue before writing a non-trivial feature. It's easier to agree on whet
 - For behavior changes, run `make test` on a supported host if you can. See the [README prerequisites](README.md#prerequisites). The tests also need network access.
 - If your change touches an example under `examples/`, run `make test-examples` if you can.
 - In your PR, say what you tested and what you couldn't verify, especially for platform-specific changes.
+- Text or code taken from another project must be under a license compatible with this project's MIT license, and keep its original copyright and license notices.
 - If it changes behavior a user would notice, update the README. If it introduces a new concept worth its own background (a new VM subsystem, a new trust boundary), add a page under `docs/knowledge/` rather than growing the README.
 - Commit messages: imperative mood, capitalized, no trailing period, describes the change (`Harden shellformation.sh and docs for public release`, not `Fixed a bug` or `WIP`).
 - Every commit has a subject and a concise body, separated by a blank line. The subject follows the format above. The body explains why the change was needed and what it does, including relevant validation.
