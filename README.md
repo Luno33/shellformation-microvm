@@ -110,16 +110,7 @@ shellformation build -f <name>.cloud-init.yaml [-t <image>]
 
 ## Further reading
 
-- [container-isolation.md](docs/knowledge/container-isolation.md): how Linux containers, virtual machines, and VM-backed container runtimes differ
-- [kernel-and-user-space.md](docs/knowledge/kernel-and-user-space.md): CPU privilege levels, system calls and device files
-- [hardware-virtualization.md](docs/knowledge/hardware-virtualization.md): how hardware virtualization and nested virtualization work
-- [interrupts.md](docs/knowledge/interrupts.md): how a virtual device signals the CPU, through the IOAPIC or directly over PCI
-- [qemu-machine-models.md](docs/knowledge/qemu-machine-models.md): how QEMU machine types define a guest platform and its devices
-- [virtual-machine-boot.md](docs/knowledge/virtual-machine-boot.md): firmware boot, direct Linux boot, and the initramfs
-- [host-directory-sharing.md](docs/knowledge/host-directory-sharing.md): how 9P and virtiofs expose a host directory to a guest
-- [microvms.md](docs/knowledge/microvms.md): what microVMs are, how their machine model differs from the boot method, and how they retain VM isolation
-- [guest.md](docs/guest.md): what the guest VM is made of and how cloud-init provisions it
-- [supply-chain-verification.md](docs/knowledge/supply-chain-verification.md): what checksums, signatures, and reproducible builds can and cannot establish
+See [docs/README.md](docs/README.md) for the knowledge document index.
 
 Contributing or hacking on ShellFormation itself? See [CONTRIBUTING.md](CONTRIBUTING.md).
 

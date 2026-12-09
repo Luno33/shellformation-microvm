@@ -212,7 +212,7 @@ cmd_build() {
 
     echo "instance-id: shellformation" > "$tmpdir/meta-data"
 
-    # see "Composing two configs" and "Provisioning" in docs/guest.md
+    # see "Commands at different boot stages" and "Merging multiple cloud-config parts" in docs/knowledge/cloud-init-provisioning.md
     {
         cat <<BASE
 #cloud-config
@@ -242,9 +242,9 @@ power_state:
 BASE
     } > "$tmpdir/base-data"
 
-    # see "Composing two configs" in docs/guest.md
+    # see "Merging multiple cloud-config parts" in docs/knowledge/cloud-init-provisioning.md
     local b="SHELLFORMATIONMIMEBOUNDARY"
-    # Each part reads its merge strategy from its own Merge-Type header, so both parts need one (docs/guest.md)
+    # Merge-Type behavior: see "Merging multiple cloud-config parts" in docs/knowledge/cloud-init-provisioning.md
     local merge_type="list(append)+dict(no_replace,recurse_array)+str()"
     grep -qF -- "--$b" "$tmpdir/base-data" "$user_config" \
         && { echo "Cloud-init file contains the reserved MIME boundary, cannot compose seed" >&2; exit 1; }

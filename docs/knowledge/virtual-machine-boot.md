@@ -16,6 +16,10 @@ QEMU can load a Linux kernel image from the host using `-kernel`, pass an option
 
 The kernel command line configures the kernel. For example, `root=/dev/vda1` identifies a root filesystem device, while `console=ttyS0` selects a console. The right device names depend on the guest platform.
 
+## Kernel, root filesystem, and init
+
+The **kernel** and the **root filesystem** are separate parts of a Linux guest. The root filesystem provides the files and programs used in user space, including the initial process. The kernel starts an **init** process as process ID 1, and that process brings up the remaining user-space services.
+
 An **initramfs** is an early filesystem archive that the kernel unpacks during boot. It can contain an `/init` program that locates and mounts another root filesystem, or it can provide the complete environment itself. An initramfs is separate from the root filesystem on a disk, and is optional when the kernel can access and mount the root filesystem without it.
 
 ## Boot method and machine type are separate
@@ -39,3 +43,7 @@ QEMU system documentation (master, read 2026-12-05):
 Linux kernel documentation 7.4.0-rc5 (read 2026-12-05):
 
 - The kernel unpacks initramfs into rootfs and can run its `/init` to locate and mount another root filesystem: [Ramfs, rootfs and initramfs](https://docs.kernel.org/filesystems/ramfs-rootfs-initramfs.html).
+
+Linux kernel documentation 7.4.0-rc6 (read 2026-12-07):
+
+- The kernel runs `/init` from initramfs as process ID 1 when present. That process can mount the real root filesystem; otherwise the kernel can mount a root partition and execute an init program from it: [Ramfs, rootfs and initramfs](https://docs.kernel.org/filesystems/ramfs-rootfs-initramfs.html).
