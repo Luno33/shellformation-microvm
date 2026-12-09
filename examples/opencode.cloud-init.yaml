@@ -6,7 +6,6 @@ write_files:
     content: |
       {
         "$schema": "https://opencode.ai/config.json",
-        "model": "llama-cpp/default",
         "default_agent": "plan",
         "share": "disabled",
         "permission": {
@@ -14,44 +13,12 @@ write_files:
           "*.env": "deny",
           "*.env.*": "deny",
           "question": "allow"
-        },
-        "provider": {
-          "llama-cpp": {
-            "npm": "@ai-sdk/openai-compatible@3.0.25", // Pinned: opencode installs this npm ref unscripted but unverified
-            "name": "llama.cpp",
-            "options": {
-              // 10.0.2.2 is QEMU's fixed host alias
-              // Start a llama.cpp server on the host first: llama-server -m model.gguf --host 0.0.0.0 --port 8080
-              "baseURL": "http://10.0.2.2:8080/v1"
-            },
-            "models": {
-              "default": {
-                "name": "LLAMA SERVER"
-              }
-            }
-          }
         }
-      }
-  - path: /home/dev/.config/opencode/tui.jsonc
-    content: |
-      {
-        "$schema": "https://opencode.ai/tui.json",
-        "theme": "opencode",
-        "keybinds": {
-          "leader": "ctrl+x"
-        },
-        "scroll_speed": 3,
-        "scroll_acceleration": {
-          "enabled": true
-        },
-        "diff_style": "auto",
-        "mouse": true
       }
   - path: /etc/shellformation/entrypoint
     permissions: '0755'
     content: |
       #!/bin/sh
-      export OPENCODE_ENABLE_EXA=true  # Enables Exa websearch, disabled for custom providers by default
       exec "$HOME/.opencode/bin/opencode"
   - path: /usr/local/sbin/install-opencode.sh
     permissions: '0755'

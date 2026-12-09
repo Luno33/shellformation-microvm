@@ -10,9 +10,10 @@ Unlike conventional Linux containers, which share the host kernel, each workload
 
 Each VM boots its own kernel, isolated from the host by hardware virtualization (KVM on Linux, Hypervisor Framework on macOS, see [hardware-virtualization.md](docs/knowledge/hardware-virtualization.md)): a compromised guest cannot read host memory or processes.
 
-That isolation stops at the kernel boundary. Two things it does **not** cover:
+That isolation stops at the kernel boundary. Three things it does **not** cover:
 
 - **Network egress.** The guest has full, unfiltered outbound network access. Anything running inside it, including the workload itself, can reach the internet.
+- **Host loopback services.** The guest reaches the host's `127.0.0.1` through `10.0.2.2` (see [Reaching host services](#reaching-host-services)). Any service listening on the host's loopback, such as a database or a dev server, is reachable from inside the guest.
 - **Mounted directories.** Whatever you mount with `-v`, read-only or not, is fully readable (and writable, unless `:ro`) by whatever runs inside the guest, with your own permissions: file modes and symlinks it creates are real on the host. Never mount credentials, keys, or other secrets the workload doesn't need.
 
 ## Prerequisites
@@ -88,6 +89,10 @@ To change defaults permanently, edit the values at the top of `shellformation.sh
 ### Shared directories
 
 Your current working directory is always mounted read-write into the VM, at the identical absolute path rather than remapped under the guest user's home. A workload may embed or print its working path, so keeping it identical avoids that path looking wrong from inside the guest. Add extra folders per invocation with `-v`/`--volume <host>:<guest>[:ro]`, repeatable.
+
+### Reaching host services
+
+Inside the VM, `10.0.2.2` is the host's `localhost`. QEMU's user-mode networking delivers connections to that address to the host's loopback interface, so a service on the host only needs to listen on `127.0.0.1`, not on all interfaces. For example, a model server started on the host with `--host 127.0.0.1 --port 8080` is reachable from the guest at `http://10.0.2.2:8080`.
 
 ### Environment variables
 

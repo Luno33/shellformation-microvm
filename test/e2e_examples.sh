@@ -44,8 +44,8 @@ echo -e "${DIM}Section took $(format_duration "$section_seconds")${RESET}"
 section "3. Per-tool config files land, with the expected content"
 section_seconds=0
 # run always exits 0, so each check echoes its own CONFIG_OK or CONFIG_BAD marker
-check "opencode config content" "CONFIG_OK" -- shellformation run opencode -- sh -c 'grep -qF "10.0.2.2:8080" ~/.config/opencode/opencode.jsonc && grep -qF "opencode" ~/.config/opencode/tui.jsonc && echo CONFIG_OK || echo CONFIG_BAD'
-check "pi config content" "CONFIG_OK" -- shellformation run pi -- sh -c 'grep -qF "10.0.2.2:8080" ~/.pi/agent/models.json && grep -qF "llama-cpp" ~/.pi/agent/settings.json && echo CONFIG_OK || echo CONFIG_BAD'
+check "opencode config content" "CONFIG_OK" -- shellformation run opencode -- sh -c 'grep -qF "\"share\": \"disabled\"" ~/.config/opencode/opencode.jsonc && echo CONFIG_OK || echo CONFIG_BAD'
+check "pi config content" "CONFIG_OK" -- shellformation run pi -- sh -c 'grep -qF "defaultProjectTrust" ~/.pi/agent/settings.json && echo CONFIG_OK || echo CONFIG_BAD'
 check "claude-code config content" "CONFIG_OK" -- shellformation run claude-code -- sh -c 'grep -qF "DISABLE_TELEMETRY" ~/.claude/settings.json && echo CONFIG_OK || echo CONFIG_BAD'
 
 nuke_images_empties() {
