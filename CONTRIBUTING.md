@@ -6,10 +6,12 @@ I work on this hobby project in my own spare time. I use it myself, so a good Pu
 
 ## Design principles
 
-ShellFormation is one file, `shellformation.sh`, and stays that way as long as we can. Every change is held to:
+Keep ShellFormation small and easy to understand. Today, the implementation lives in `shellformation.sh`. Prefer that layout while it keeps the code easy to follow. Split out code when a clear boundary makes the project easier to understand or maintain.
 
-- **Simple to read.** A contributor should follow it top to bottom without jumping elsewhere.
-- **As few lines as possible.** Prefer cutting or simplifying over adding.
+Every change should follow these principles:
+
+- **Keep changes easy to follow.** Make it clear what the change does and where it takes effect.
+- **Keep it small.** Prefer cutting or simplifying over adding.
 - **Reliable.** No feature is worth flaky behavior.
 - **Simple to configure.** Favor sane defaults over new knobs.
 - **Self-explanatory to the user.** `--help` and error messages should make the tool learnable without reading docs.
@@ -18,28 +20,29 @@ Open an issue before writing a non-trivial feature. It's easier to agree on whet
 
 ## Comments
 
-- Explain *why*, never *what*. `pid="${dir##*-}"` needs no comment; `kill -0 "$pid" 2>/dev/null && continue  # still alive, leave it alone` does.
-- Keep the deeper rationale in `docs/` and point to it (`# see "Composing two configs" in docs/guest.md`) instead of inlining a paragraph.
-- Short clauses, not full sentences: `# still alive, leave it alone`, not `# This means the process is still alive, so we leave it alone.`
+- Explain the reason for a choice when it isn't obvious from the code. For example, `mkdir -p "$instances_dir"  # allow reruns when the directory already exists` explains why `-p` matters. `# create the instances directory` just repeats the command.
+- Keep inline comments short. Keep the reason for a code choice next to the code, and link to `docs/knowledge/` when background would help (`# see "Merging multiple cloud-config parts" in docs/knowledge/cloud-init-provisioning.md`).
 
 ## Naming and errors
 
 - `SCREAMING_SNAKE_CASE` only for settings a user can override via env var (`SHELLFORMATION_RAM`, ...). Everything else, functions and local state, is `lower_snake_case`.
 - Subcommands are `cmd_<name>()` (`cmd_build`, `cmd_run`, ...), one per top-level command.
-- Every error goes to stderr and exits non-zero: `echo "..." >&2; exit 1` (or `return 1` inside a helper). Say what's wrong and, where there's a fix, how to fix it: `"$img exists, 'shellformation rmi $tag' to rebuild."`, not just `"Image exists"`.
+- When a command fails, print a clear error to stderr and exit non-zero. Say what failed, give the cause if you know it, and suggest a fix if there is one: `"$img exists, 'shellformation rmi $tag' to rebuild."`, not just `"Image exists"`.
 
 ## Folder conventions
 
-- **`docs/`** — one file per topic, named `topic-name.md`, kept short and reviewed like production code. Explains the generic concept (what KVM is, what a microVM is), not `shellformation.sh` internals, so it stays useful even to a reader who never opens the script. Link back to where the project acts on that concept, and to related pages. Every new page must be linked from the README's "Further reading".
-- **`examples/`** — one `<name>.cloud-init.yaml` per real, user-facing workload, buildable with `shellformation build -f examples/<name>.cloud-init.yaml` and listed in the README. `test.cloud-init.yaml` is the exception: a minimal fixture for `test/e2e.sh`, not a real example, and stays out of user-facing docs.
-- **`test/`** — `e2e.sh` is the fast framework suite (`make test`), `e2e_examples.sh` builds and smoke-tests every real example (`make test-examples`), and `e2e_helpers.sh` holds the shared functions both source. New tests go into one of the two suites; don't add new test runner files without discussing it first.
+- **`docs/knowledge/`**: one file per topic, named `topic-name.md`, kept short and reviewed like production code. Explains the generic concept (what KVM is, what a microVM is), never this project's names, paths or decisions, so it stays true whatever the project decides. Every fact cites a primary source, precise enough to find the exact version used. Every new page must be linked from `docs/README.md`.
+- **`examples/`**: one `<name>.cloud-init.yaml` per real, user-facing workload, buildable with `shellformation build -f examples/<name>.cloud-init.yaml` and listed in the README. `test.cloud-init.yaml` is the exception: a minimal fixture for `test/e2e.sh`, not a real example, and stays out of user-facing docs.
+- **`test/`**: `e2e.sh` is the fast framework suite (`make test`), `e2e_examples.sh` builds and smoke-tests every real example (`make test-examples`), and `e2e_helpers.sh` holds the shared functions both source. New tests go into one of the two suites; don't add new test runner files without discussing it first.
 
 ## Before opening a PR
 
-- Run `make test` (end-to-end check, needs QEMU/KVM and network).
-- If your change touches an example under `examples/`, also run `make test-examples`.
-- If it changes behavior a user would notice, update the README. If it introduces a new concept worth its own background (a new VM subsystem, a new trust boundary), add a page under `docs/` rather than growing the README.
+- For behavior changes, run `make test` on a supported host if you can. See the [README prerequisites](README.md#prerequisites). The tests also need network access.
+- If your change touches an example under `examples/`, run `make test-examples` if you can.
+- In your PR, say what you tested and what you couldn't verify, especially for platform-specific changes.
+- If it changes behavior a user would notice, update the README. If it introduces a new concept worth its own background (a new VM subsystem, a new trust boundary), add a page under `docs/knowledge/` rather than growing the README.
 - Commit messages: imperative mood, capitalized, no trailing period, describes the change (`Harden shellformation.sh and docs for public release`, not `Fixed a bug` or `WIP`).
+- Every commit has a subject and a concise body, separated by a blank line. The subject follows the format above. The body explains why the change was needed and what it does, including relevant validation.
 
 ## Dev commands
 
