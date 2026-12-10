@@ -428,6 +428,45 @@ check "guest root can't create device files on the host" "" -- guest_root_cannot
 check "a project symlink to a host file doesn't leak that file" "" -- host_symlink_does_not_leak_outside_files
 check "guest root can't write a :ro volume" "WRITE_BLOCKED_OK" -- shellformation run test --volume /tmp/sf-test-ro:/ro:ro -- sh -c 'sudo touch /ro/test && echo WRITE_SUCCEEDED_BAD || echo WRITE_BLOCKED_OK'
 
+# two VMs update one shared file at the same time, no update may be lost
+two_vms_update_one_file_under_a_mkdir_lock() (
+    fresh_dir /tmp/sf-test-concurrency
+    echo 0 > counter
+    local increments=200
+    local script='
+        touch "ready.$1"
+        until [ -e ready.a ] && [ -e ready.b ]; do sleep 0.1; done  # start together, boot times differ
+        i=0
+        while [ "$i" -lt '"$increments"' ]; do
+            until mkdir counter.lock 2>/dev/null; do sleep 0.01; done
+            n=$(cat counter)
+            case "$n" in ""|*[!0-9]*) echo "TORN_READ:$n"; rmdir counter.lock; exit 1 ;; esac
+            sleep 0.01  # widen the race, so a broken lock loses updates
+            echo $((n + 1)) > "counter.tmp.$1" && mv "counter.tmp.$1" counter
+            rmdir counter.lock
+            i=$((i + 1))
+        done
+        echo "DONE_$1"'
+    shellformation run test -- sh -c "$script" sh a &>vm-a.log &
+    local pid_a=$!
+    shellformation run test -- sh -c "$script" sh b &>vm-b.log
+    wait "$pid_a"
+    cat vm-a.log vm-b.log  # shown on failure
+    echo "counter=$(cat counter)"
+    grep -qF DONE_a vm-a.log && grep -qF DONE_b vm-b.log && [[ "$(cat counter)" == "$((2 * increments))" && ! -e counter.lock ]]
+)
+# VMs judge whether a lock is abandoned by its timestamp
+guest_clock_matches_host() {
+    local before after guest
+    before=$(date +%s)
+    guest=$(shellformation run test -- date +%s | tr -d '\r' | grep -xE '[0-9]+' | tail -n 1)  # skip run's own start and stop lines
+    after=$(date +%s)
+    echo "host $before..$after, guest $guest"  # shown on failure
+    [[ "$guest" =~ ^[0-9]+$ ]] && (( guest >= before - 2 && guest <= after + 2 ))
+}
+check "two VMs update one shared file under a mkdir lock, no update lost" "" -- two_vms_update_one_file_under_a_mkdir_lock
+check "guest clock matches the host clock" "" -- guest_clock_matches_host
+
 echo -e "${DIM}Section took $(format_duration "$section_seconds")${RESET}"
 section "6. Instance management"
 section_seconds=0
