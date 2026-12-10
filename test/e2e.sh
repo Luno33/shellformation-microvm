@@ -551,9 +551,10 @@ check "list skips an empty state file cleanly" "" -- list_skips_empty_state_file
 check "stop on an empty state file cleans up quietly" "" -- stop_on_empty_state_file_is_clean
 
 run_interrupt_cleans_up() {  # $1: seconds into run to interrupt
-    local tmp="${TMPDIR:-/tmp}" before after run_pid left  # mktemp writes to $TMPDIR, not /tmp, on macOS
+    local tmp before after run_pid left
+    tmp=$(mktemp -d)  # a private TMPDIR, so other shellformation runs on this host can't show up in the listing
     before=$(find "$tmp" -maxdepth 1 -name 'tmp.*' 2>/dev/null | sort)
-    "$repo_root/shellformation.sh" run test -- sleep 120 &>/dev/null &  # the script itself, a backgrounded function would be a subshell and get the signal instead
+    TMPDIR="$tmp" "$repo_root/shellformation.sh" run test -- sleep 120 &>/dev/null &  # the script itself, a backgrounded function would be a subshell and get the signal instead
     run_pid=$!
     sleep "$1"
     kill -TERM "$run_pid" 2>/dev/null  # SIGINT is ignored for a script's own background jobs
@@ -564,6 +565,7 @@ run_interrupt_cleans_up() {  # $1: seconds into run to interrupt
     done
     after=$(find "$tmp" -maxdepth 1 -name 'tmp.*' 2>/dev/null | sort)
     echo "before=[$before] after=[$after] qemu_left=[$left]"  # shown on failure
+    rm -rf "$tmp"
     [[ "$after" == "$before" && -z "$left" ]]
 }
 
@@ -574,12 +576,14 @@ for delay in 0.1 0.3 0.5 1; do  # several moments, to hit before and after the s
     check "Ctrl-C ${delay}s into run leaves no QEMU and no log" "" -- run_interrupt_cleans_up "$delay"
 done
 normal_run_cleans_up() {
-    local tmp="${TMPDIR:-/tmp}" before after left rc=0
+    local tmp before after left rc=0
+    tmp=$(mktemp -d)  # a private TMPDIR, so other shellformation runs on this host can't show up in the listing
     before=$(find "$tmp" -maxdepth 1 -name 'tmp.*' 2>/dev/null | sort)
-    shellformation run test -- true &>/dev/null || rc=$?  # a VM that never booted also leaves nothing behind, so also require run to succeed
+    TMPDIR="$tmp" shellformation run test -- true &>/dev/null || rc=$?  # a VM that never booted also leaves nothing behind, so also require run to succeed
     after=$(find "$tmp" -maxdepth 1 -name 'tmp.*' 2>/dev/null | sort)
     left=$(pgrep -f "$SHELLFORMATION_DATA/images/test.qcow2")
     echo "rc=$rc before=[$before] after=[$after] qemu_left=[$left]"  # shown on failure
+    rm -rf "$tmp"
     [[ $rc -eq 0 && "$after" == "$before" && -z "$left" ]]
 }
 check "a normal run leaves no QEMU and no log" "" -- normal_run_cleans_up
