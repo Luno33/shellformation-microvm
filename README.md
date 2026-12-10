@@ -2,7 +2,7 @@
 
 # ShellFormation
 
-ShellFormation runs coding agents and other shell workloads in disposable Linux VMs on Linux and macOS. Ready-to-build cloud-init examples are included for [OpenCode](https://opencode.ai), [Pi](https://pi.dev), and [Claude Code](https://claude.com/claude-code). Build a guest image once, then each run starts a fresh VM with its own kernel and throwaway disk, with your project directory mounted at the same path inside the guest.
+ShellFormation runs coding agents and other shell workloads in disposable Linux VMs on Linux and macOS. Ready-to-build cloud-init examples are included for [Pi](https://pi.dev) and [Claude Code](https://claude.com/claude-code). Build a guest image once, then each run starts a fresh VM with its own kernel and throwaway disk, with your project directory mounted at the same path inside the guest.
 
 Unlike conventional Linux containers, which share the host kernel, each workload runs inside a VM behind a hardware-virtualization boundary. ShellFormation is a single-file shell script, with QEMU as its main host dependency and no container engine required. For background, see [container isolation](docs/knowledge/container-isolation.md).
 
@@ -60,17 +60,17 @@ shellformation stop --all                                    # stop all VMs
 shellformation --help                                        # show help
 ```
 
-For example, building the shipped OpenCode config from the repo root, then running it against a scratch directory (`run` mounts `$PWD` read-write, see [Shared directories](#shared-directories) below, so point it at a workspace you're fine with an agent editing, not the repo itself):
+For example, building the shipped Pi config from the repo root, then running it against a scratch directory (`run` mounts `$PWD` read-write, see [Shared directories](#shared-directories) below, so point it at a workspace you're fine with an agent editing, not the repo itself):
 
 ```bash
-shellformation build -f examples/opencode.cloud-init.yaml
+shellformation build -f examples/pi.cloud-init.yaml
 mkdir -p /tmp/scratch && cd /tmp/scratch
-shellformation run opencode
+shellformation run pi
 ```
 
-Provisioning comes from a cloud-init file, and its name must end in `.cloud-init.yaml` (the example above builds the `opencode` image from `opencode.cloud-init.yaml`). Multiple images can coexist, each built and run under its own name. Two more examples ship the same way: `examples/pi.cloud-init.yaml` and `examples/claude-code.cloud-init.yaml`.
+Provisioning comes from a cloud-init file, and its name must end in `.cloud-init.yaml` (the example above builds the `pi` image from `pi.cloud-init.yaml`). Multiple images can coexist, each built and run under its own name. One more example ships the same way: `examples/claude-code.cloud-init.yaml`.
 
-By default (no `cmd`, as in `shellformation run opencode` above), `run` execs the image's `/etc/shellformation/entrypoint` if the cloud-init file baked one in (a `write_files` entry, see `examples/opencode.cloud-init.yaml`), else drops into a login shell. Passing a `cmd`, as with `ls -la` above, replaces that entrypoint entirely for the invocation. Each invocation gets its own isolated VM; multiple instances run concurrently.
+By default (no `cmd`, as in `shellformation run pi` above), `run` execs the image's `/etc/shellformation/entrypoint` if the cloud-init file baked one in (a `write_files` entry, see `examples/pi.cloud-init.yaml`), else drops into a login shell. Passing a `cmd`, as with `ls -la` above, replaces that entrypoint entirely for the invocation. Each invocation gets its own isolated VM; multiple instances run concurrently.
 
 ## Configuration
 
@@ -79,7 +79,7 @@ By default (no `cmd`, as in `shellformation run opencode` above), `run` execs th
 Defaults are 2 GB RAM, 2 CPUs, and 10 GB disk. Override per invocation with environment variables:
 
 ```bash
-SHELLFORMATION_RAM=4G SHELLFORMATION_CPUS=4 SHELLFORMATION_DISK_SIZE=20G shellformation run opencode
+SHELLFORMATION_RAM=4G SHELLFORMATION_CPUS=4 SHELLFORMATION_DISK_SIZE=20G shellformation run pi
 ```
 
 `run` gives up if the VM is not reachable within 120 seconds and shows the guest's last console lines. Change the limit with `SHELLFORMATION_BOOT_TIMEOUT=<seconds>`.

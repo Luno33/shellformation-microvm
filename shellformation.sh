@@ -121,7 +121,7 @@ fetch_verified() {
     exit 1
 }
 
-tag_from_config() {  # default tag: opencode.cloud-init.yaml -> opencode
+tag_from_config() {  # default tag: pi.cloud-init.yaml -> pi
     [[ "$1" == *.cloud-init.yaml ]] || { echo "Cloud-init file must be named *.cloud-init.yaml" >&2; exit 1; }
     basename "$1" .cloud-init.yaml
 }
