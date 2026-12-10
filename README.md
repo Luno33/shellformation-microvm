@@ -6,6 +6,8 @@ ShellFormation runs coding agents and other shell workloads in disposable Linux 
 
 Unlike conventional Linux containers, which share the host kernel, each workload runs inside a VM behind a hardware-virtualization boundary. ShellFormation is a single-file shell script, with QEMU as its main host dependency and no container engine required. For background, see [container isolation](docs/knowledge/container-isolation.md).
 
+> **Status:** ShellFormation is early software. Expect breaking changes, including to commands and the guest setup.
+
 ## Security model
 
 Each VM boots its own kernel, isolated from the host by hardware virtualization (KVM on Linux, Hypervisor Framework on macOS, see [hardware-virtualization.md](docs/knowledge/hardware-virtualization.md)): a compromised guest cannot read host memory or processes.
