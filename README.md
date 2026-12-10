@@ -35,7 +35,7 @@ alias shellformation='/path/to/shellformation-microvm/shellformation.sh'
 
 ## Usage
 
-Build an image once from a cloud-init file, from anywhere the file lives on disk. It persists and is reused by every later run:
+Build an image once from a cloud-init file. It persists and is reused by every later run:
 
 ```bash
 shellformation build -f <name>.cloud-init.yaml
@@ -70,7 +70,7 @@ shellformation run pi
 
 Provisioning comes from a cloud-init file, and its name must end in `.cloud-init.yaml` (the example above builds the `pi` image from `pi.cloud-init.yaml`). Multiple images can coexist, each built and run under its own name. One more example ships the same way: `examples/claude-code.cloud-init.yaml`.
 
-By default (no `cmd`, as in `shellformation run pi` above), `run` execs the image's `/etc/shellformation/entrypoint` if the cloud-init file baked one in (a `write_files` entry, see `examples/pi.cloud-init.yaml`), else drops into a login shell. Passing a `cmd`, as with `ls -la` above, replaces that entrypoint entirely for the invocation. Each invocation gets its own isolated VM; multiple instances run concurrently.
+By default (no `cmd`, as in `shellformation run pi` above), `run` execs the image's `/etc/shellformation/entrypoint` if the cloud-init file baked one in (a `write_files` entry, see `examples/pi.cloud-init.yaml`), else drops into a login shell. Passing a `cmd`, as with `ls -la` above, replaces that entrypoint entirely for the invocation. Each invocation gets its own isolated VM, and multiple instances run concurrently.
 
 ## Configuration
 
@@ -88,7 +88,9 @@ To change defaults permanently, edit the values at the top of `shellformation.sh
 
 ### Shared directories
 
-Your current working directory is always mounted read-write into the VM, at the identical absolute path rather than remapped under the guest user's home. A workload may embed or print its working path, so keeping it identical avoids that path looking wrong from inside the guest. Add extra folders per invocation with `-v`/`--volume <host>:<guest>[:ro]`, repeatable.
+Your current working directory is always mounted read-write into the VM, at the identical absolute path rather than remapped under the guest user's home. A workload may embed or print its working path, so keeping it identical avoids that path looking wrong from inside the guest. Add extra folders per invocation with `-v`/`--volume <host>:<guest>[:ro]`, repeatable. The guest user is `sandbox`, with home `/home/sandbox`.
+
+Shared folders use QEMU's 9p: file locks only work within one VM, the guest isn't notified of edits made on the host, and SQLite databases in WAL mode fail.
 
 ### Reaching host services
 
