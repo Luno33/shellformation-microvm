@@ -2,7 +2,7 @@
 package_update: true
 packages: [curl, git, build-essential, openssh-server, qemu-guest-agent]
 write_files:
-  - path: /home/dev/.pi/agent/settings.json
+  - path: /home/sandbox/.pi/agent/settings.json
     content: |
       {
         "defaultProjectTrust": "ask"
@@ -40,4 +40,4 @@ write_files:
       ln -sf "$HOME/.local/share/pi-agent/pi" "$HOME/.local/bin/pi"
       rm -rf "$tmp"
 runcmd:
-  - su - dev -c /usr/local/sbin/install-pi.sh
+  - su - sandbox -c /usr/local/sbin/install-pi.sh

@@ -33,8 +33,8 @@ echo -e "${DIM}Section took $(format_duration "$section_seconds")${RESET}"
 section "2. Each example produces a real version and execs the right binary"
 section_seconds=0
 # absolute path, not ~, which would expand to this script's own home
-check "pi --version prints a version" "" -- prints_a_version pi /home/dev/.local/bin/pi
-check "claude --version prints a version" "" -- prints_a_version claude-code /home/dev/.local/bin/claude
+check "pi --version prints a version" "" -- prints_a_version pi /home/sandbox/.local/bin/pi
+check "claude --version prints a version" "" -- prints_a_version claude-code /home/sandbox/.local/bin/claude
 check "pi entrypoint execs the right binary" "" -- entrypoint_execs pi .local/bin/pi
 check "claude-code entrypoint execs the right binary" "" -- entrypoint_execs claude-code .local/bin/claude
 

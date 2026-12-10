@@ -2,7 +2,7 @@
 package_update: true
 packages: [curl, git, build-essential, openssh-server, qemu-guest-agent, gnupg]
 write_files:
-  - path: /home/dev/.claude/settings.json
+  - path: /home/sandbox/.claude/settings.json
     content: |
       {
         "env": {
@@ -37,4 +37,4 @@ write_files:
       curl -fsSL https://claude.ai/install.sh | bash -s "$version"
       rm -rf "$tmp"
 runcmd:
-  - su - dev -c /usr/local/sbin/install-claude.sh
+  - su - sandbox -c /usr/local/sbin/install-claude.sh
