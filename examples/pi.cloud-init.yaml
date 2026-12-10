@@ -16,13 +16,13 @@ write_files:
     permissions: '0755'
     content: |
       #!/bin/sh
-      # Pinned to v0.84.0; see docs/knowledge/supply-chain-verification.md for what the checksum establishes
+      # Pinned to v1.9.0; see docs/knowledge/supply-chain-verification.md for what the checksum establishes
       set -e
-      version=0.84.0
+      version=1.9.0
       arch=$(uname -m)
       case "$arch" in
-        x86_64) target=x64; sha256=061e4fd191aaf5733b709aec30fce0693b7575a913e942990c0de9f31fc5c4db ;;
-        aarch64) target=arm64; sha256=67e331ab3e191e45a2197c1127a7b44e98fe04d93d4654d7cba769019cf1b694 ;;
+        x86_64) target=x64; sha256=fd0226bf0c1d11de33d7915d61fabc06f06c0549e9a5f2d4d936636a0293e842 ;;
+        aarch64) target=arm64; sha256=e3608e828dacdfaf0e02f5fece102ce71a11659027f2c8c902818684de1e27ad ;;
         *) echo "Unsupported arch: $arch" >&2; exit 1 ;;
       esac
       filename="pi-linux-$target.tar.gz"
