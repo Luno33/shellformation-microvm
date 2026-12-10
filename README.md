@@ -18,6 +18,8 @@ That isolation stops at the kernel boundary. Three things it does **not** cover:
 - **Host loopback services.** The guest reaches the host's `127.0.0.1` through `10.0.2.2` (see [Reaching host services](#reaching-host-services)). Any service listening on the host's loopback, such as a database or a dev server, is reachable from inside the guest.
 - **Mounted directories.** Whatever you mount with `-v`, read-only or not, is fully readable (and writable, unless `:ro`) by whatever runs inside the guest, with your own permissions: file modes and symlinks it creates are real on the host. Never mount credentials, keys, or other secrets the workload doesn't need.
 
+To report a vulnerability, see [SECURITY.md](SECURITY.md).
+
 ## Prerequisites
 
 | Platform | Install |
