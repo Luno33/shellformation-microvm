@@ -446,7 +446,8 @@ cmd_run() {
         mount_options="trans=virtio,version=9p2000.L"
         [[ "$read_only" == "ro" ]] && mount_options+=",ro"
         guest_path_quoted=$(printf '%q' "$guest_path")  # guest_path comes from a user-supplied -v spec, quote it for the remote shell
-        ssh_guest "$guest_user@localhost" "sudo mkdir -p $guest_path_quoted && (mountpoint -q $guest_path_quoted || sudo mount -t 9p -o $mount_options '$tag' $guest_path_quoted)"
+        # guest user first, so parents it creates under ~ stay writable (~/.local). sudo for paths outside its reach, like $PWD's
+        ssh_guest "$guest_user@localhost" "{ mkdir -p $guest_path_quoted 2>/dev/null || sudo mkdir -p $guest_path_quoted; } && (mountpoint -q $guest_path_quoted || sudo mount -t 9p -o $mount_options '$tag' $guest_path_quoted)"
     done
 
     local env_cmds=""

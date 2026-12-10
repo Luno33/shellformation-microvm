@@ -345,6 +345,7 @@ section "5. Generic run flags"
 section_seconds=0
 check "-v mounts read-write" "WRITE_OK" -- shellformation run test -v /tmp/sf-test-rw:/data -- sh -c 'touch /data/test-rw && echo WRITE_OK || echo WRITE_FAILED_BAD'
 check "--volume :ro blocks writes" "WRITE_BLOCKED_OK" -- shellformation run test --volume /tmp/sf-test-ro:/ro:ro -- sh -c 'touch /ro/test && echo WRITE_SUCCEEDED_BAD || echo WRITE_BLOCKED_OK'
+check "-v under guest home leaves created parents to the guest user" "PARENT_OWNED_OK" -- shellformation run test -v /tmp/sf-test-rw:/home/sandbox/.sf-parent/data -- sh -c 'mkdir /home/sandbox/.sf-parent/sibling && echo PARENT_OWNED_OK || echo PARENT_OWNED_BAD'
 check "-e sets guest env" "MY_VAR=hello" -- shellformation run test -e MY_VAR=hello -- sh -c 'echo "MY_VAR=$MY_VAR"'
 check "--env long form" "MY_VAR=hello" -- shellformation run test --env MY_VAR=hello -- sh -c 'echo "MY_VAR=$MY_VAR"'
 check "cmd override with --" "shellformation.sh" -- shellformation run test -- ls -la
